@@ -33,6 +33,10 @@ from typing import Any
 # Same pattern used by Dependabot, Renovate, Codecov, etc.
 MARKER = "<!-- aisbom-action -->"
 
+# Heads the job summary. Names no cause: the comment can fail for a fork PR's
+# read-only token, a missing permission, or a plain network error.
+JOB_SUMMARY_NOTE = "_The PR comment could not be posted, so the results are shown here._"
+
 TELEMETRY_ENDPOINT = "https://api.aisbom.io/v1/telemetry"
 TELEMETRY_TIMEOUT_SEC = 3.0
 ACTION_USER_AGENT = "aisbom-action/1.0"
@@ -274,6 +278,29 @@ def post_or_update_comment(body: str, token: str, repo: str, pr_number: int) -> 
 
 
 # ---------------------------------------------------------------------------
+# Job summary — where the results go when the comment can't be posted
+# ---------------------------------------------------------------------------
+
+def _write_job_summary(body: str) -> str | None:
+    """Append the rendered comment to the run page. Never raises.
+
+    Returns None when written, otherwise a short reason for the log.
+    """
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not path:
+        return "GITHUB_STEP_SUMMARY is not set"
+    try:
+        # errors="replace": a non-UTF-8 filename reaches us as lone
+        # surrogates, and must not cost the author the whole summary.
+        with open(path, "a", encoding="utf-8", errors="replace") as fh:
+            lead = "\n\n" if fh.tell() else ""
+            fh.write(f"{lead}{JOB_SUMMARY_NOTE}\n\n{body}\n")
+    except (OSError, ValueError) as e:
+        return type(e).__name__
+    return None
+
+
+# ---------------------------------------------------------------------------
 # Telemetry — fire-and-forget, never raises
 # ---------------------------------------------------------------------------
 
@@ -473,6 +500,11 @@ def main(argv: list[str] | None = None) -> int:
         print(f"[aisbom-action] Could not post PR comment ({type(e).__name__}: {e}). "
               "Check the workflow has `pull-requests: write` permission. "
               "SBOM artifact was still produced. Continuing without failing the job.")
+        problem = _write_job_summary(body)
+        if problem:
+            print(f"[aisbom-action] Could not write the results to the job summary ({problem}).")
+        else:
+            print("[aisbom-action] Results written to the job summary on the run page instead.")
         return 0
 
     emit_telemetry("github_action_run", {

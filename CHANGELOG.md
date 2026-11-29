@@ -4,6 +4,14 @@
 
 > **`aisbom diff` now exits `1` when either file is not a CycloneDX SBOM.** **A pipeline that diffs an SPDX file, a VEX document or other JSON today will start failing.** A file without components was read as an SBOM with none, so as the new file it could report every component as removed and pass with nothing compared.
 
+### New
+
+- **The GitHub Action shows its results in the job summary when it can't post the PR comment.** Fork PRs get a read-only token from GitHub, so the comment fails there and the results were visible only in the log. They now appear on the run page, for any comment that fails to post. On a public repository that page is public. Exit codes are unchanged.
+
+### Changed
+
+- **The Action's telemetry has one new param, `is_fork_pr`.** When the PR comment can't be posted, `github_action_run` carries `true`, `false` or `unknown`. No repo name or id is sent.
+
 ### Fixed
 
 - **`aisbom diff` refuses files it can't compare.** The error names the file and says that `diff` reads CycloneDX SBOMs only. Refused: SPDX 2.3 and 3.0 files (what `scan --format spdx` writes), both VEX files that `scan --vex` writes, a file whose `bomFormat` is not `CycloneDX`, and a JSON object with neither `bomFormat` nor `components`. To compare, pass the SBOM that `scan --format json` writes. A CycloneDX SBOM with no components, which a scan that finds nothing writes, still compares, and so does a file with a `components` list and no `bomFormat`.
