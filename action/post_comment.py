@@ -346,6 +346,26 @@ def _resolve_pr_number_from_event() -> int | None:
     return None
 
 
+def _fork_pr_from_event() -> str:
+    """Whether the PR comes from another repo: "true", "false" or "unknown".
+
+    Compares head and base repo ids rather than reading `head.repo.fork`,
+    which is also set on a same-repo PR inside a repo that is itself a fork.
+    Only the verdict leaves this function, never an id or a name. Anything
+    unreadable is "unknown": a deleted fork, an `issue_comment` payload (no
+    head or base), or no payload at all.
+    """
+    try:
+        with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as fh:
+            pr = json.load(fh)["pull_request"]
+        head, base = pr["head"]["repo"]["id"], pr["base"]["repo"]["id"]
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
+        return "unknown"
+    if not (isinstance(head, int) and isinstance(base, int)):
+        return "unknown"
+    return "true" if head != base else "false"
+
+
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
 
@@ -448,6 +468,7 @@ def main(argv: list[str] | None = None) -> int:
             "is_clean": "true" if is_clean else "false",
             "comment_created_or_updated": "permission_denied",
             "error_type": type(e).__name__,
+            "is_fork_pr": _fork_pr_from_event(),
         })
         print(f"[aisbom-action] Could not post PR comment ({type(e).__name__}: {e}). "
               "Check the workflow has `pull-requests: write` permission. "
