@@ -32,15 +32,45 @@ class InvalidSBOMError(ValueError):
     """The file is JSON, but not shaped like an SBOM `diff` can compare."""
 
 
+def _not_cyclonedx(data: dict) -> Optional[str]:
+    """Why ``data`` is not a CycloneDX SBOM or a bare component list, or None.
+
+    ``components`` is optional in CycloneDX, and a scan that finds nothing
+    writes an SBOM without it, so its absence alone is not a reason. A VEX
+    document is CycloneDX too, but lists vulnerabilities instead of components.
+    """
+    contexts = data.get("@context")
+    if not isinstance(contexts, list):
+        contexts = [contexts]
+    if "spdxVersion" in data or any(
+        isinstance(c, str) and c.startswith(("https://spdx.org/", "http://spdx.org/"))
+        for c in contexts
+    ):
+        return "this is an SPDX file"
+    bom_format = data.get("bomFormat")
+    if bom_format is not None and bom_format != "CycloneDX":
+        return "its 'bomFormat' is not CycloneDX"
+    if "components" in data:
+        return None
+    if bom_format is None:
+        return "it has neither 'bomFormat' nor 'components'"
+    if "vulnerabilities" in data:
+        return "this is a VEX document with no components"
+    return None
+
+
 def _shape_problem(data) -> Optional[str]:
     """Why ``data`` cannot be compared, or None.
 
-    Checks only the fields the comparison reads. A present but malformed
-    ``components`` is refused rather than read as empty: every component would
-    look removed, and removals do not fail a diff.
+    Checks the document type, then only the fields the comparison reads. A
+    present but malformed ``components`` is refused rather than read as empty:
+    every component would look removed, and removals do not fail a diff.
     """
     if not isinstance(data, dict):
         return "top level is not a JSON object"
+    not_cyclonedx = _not_cyclonedx(data)
+    if not_cyclonedx:
+        return f"{not_cyclonedx}; diff reads CycloneDX SBOMs only"
     components = data.get("components", [])
     if not isinstance(components, list):
         return "'components' is not a list"

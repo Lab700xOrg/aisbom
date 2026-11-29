@@ -118,7 +118,7 @@ def test_hash_edge_cases(tmp_path):
     
     # Create dummy files for init
     dummy = tmp_path / "dummy.json"
-    dummy.write_text("{}")
+    dummy.write_text('{"components": []}')
     
     differ = SBOMDiff(dummy, dummy)
     differ.old_data = {}
@@ -133,7 +133,7 @@ def test_hash_edge_cases(tmp_path):
 
 def test_legal_status_parsing(tmp_path):
     dummy = tmp_path / "dummy.json"
-    dummy.write_text("{}")
+    dummy.write_text('{"components": []}')
     
     differ = SBOMDiff(dummy, dummy)
     differ.old_data = {}

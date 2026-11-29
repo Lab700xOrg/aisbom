@@ -101,7 +101,8 @@ def test_shapes_that_already_compared_still_do(write, component):
 
 
 def test_an_sbom_without_a_components_key_still_compares(write):
-    result = SBOMDiff(write("old.json", {}), write("new.json", GOOD)).compare()
+    old = write("old.json", {"bomFormat": "CycloneDX"})
+    result = SBOMDiff(old, write("new.json", GOOD)).compare()
     assert [c["name"] for c in result.added] == ["a"]
 
 
