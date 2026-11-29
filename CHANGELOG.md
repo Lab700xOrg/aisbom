@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+> **`aisbom diff` now exits `1` when either file is not a CycloneDX SBOM.** **A pipeline that diffs an SPDX file, a VEX document or other JSON today will start failing.** A file without components was read as an SBOM with none, so as the new file it could report every component as removed and pass with nothing compared.
+
+### Fixed
+
+- **`aisbom diff` refuses files it can't compare.** The error names the file and says that `diff` reads CycloneDX SBOMs only. Refused: SPDX 2.3 and 3.0 files (what `scan --format spdx` writes), both VEX files that `scan --vex` writes, a file whose `bomFormat` is not `CycloneDX`, and a JSON object with neither `bomFormat` nor `components`. To compare, pass the SBOM that `scan --format json` writes. A CycloneDX SBOM with no components, which a scan that finds nothing writes, still compares, and so does a file with a `components` list and no `bomFormat`.
+
 ## 1.8.0 — 2026-11-27
 
 > **New command: `aisbom comply`.** It scans a target and writes a folder of documents for the EU AI Act or an FDA §524B submission, filled in only from what the scan read. Everything else is left as `TODO (provider)`. See [docs/comply.md](docs/comply.md).
