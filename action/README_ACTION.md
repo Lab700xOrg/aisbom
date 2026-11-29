@@ -108,7 +108,7 @@ permissions:
   pull-requests: write   # to post / update the comment
 ```
 
-If you omit `pull-requests: write`, the scan still runs and the SBOM is still produced — the Action just logs the permission error and skips the comment. Your workflow won't fail over a configuration issue.
+If you omit `pull-requests: write`, the scan still runs and the SBOM is still produced — the Action logs the permission error, skips the comment and writes the same results to the job summary on the run page. On a public repository, that page is public. Your workflow won't fail over a configuration issue.
 
 ## Comment idempotency
 
@@ -138,9 +138,9 @@ Three known causes, all distinguishable from the Action's own log output:
 
 1. **The workflow isn't triggered on `pull_request`.** On `push` / `schedule` / `workflow_dispatch` triggers there is no PR to comment on — the SBOM artifact is still produced, but commenting is impossible. The log shows `Cannot post PR comment — missing: pr_number …` (reported as `no_pr_context`). Fix: add a `pull_request:` trigger to the workflow.
 
-2. **The PR comes from a fork.** GitHub restricts `${{ github.token }}` to **read-only** on `pull_request` events from forked repositories, regardless of what your `permissions:` block requests. The scan runs and the SBOM is produced; the comment post fails with a permission error in the log. This is a GitHub security policy, not a configuration issue — there is no safe way around it with the default token.
+2. **The PR comes from a fork.** GitHub restricts `${{ github.token }}` to **read-only** on `pull_request` events from forked repositories, regardless of what your `permissions:` block requests. The scan runs and the SBOM is produced; the comment post fails with a permission error in the log, and the results appear in the **job summary** on the run page instead. This is a GitHub security policy, not a configuration issue — there is no safe way around it with the default token.
 
-3. **The workflow is missing `permissions: pull-requests: write`.** The log shows `Could not post PR comment … Check the workflow has pull-requests: write permission` (you may also see GitHub's "Resource not accessible by integration"). Fix: add the Permissions block shown above. The job still succeeds — the Action never fails your CI over a comment-permission issue.
+3. **The workflow is missing `permissions: pull-requests: write`.** The log shows `Could not post PR comment … Check the workflow has pull-requests: write permission` (you may also see GitHub's "Resource not accessible by integration"). Fix: add the Permissions block shown above. Until then, the results appear in the job summary here too. The job still succeeds — the Action never fails your CI over a comment-permission issue.
 
 ### Why does the run show an "aisbom scan error" warning?
 
