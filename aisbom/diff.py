@@ -27,6 +27,39 @@ class DiffResult:
     risk_increased: bool = False
     hash_drifted: bool = False
 
+
+class InvalidSBOMError(ValueError):
+    """The file is JSON, but not shaped like an SBOM `diff` can compare."""
+
+
+def _shape_problem(data) -> Optional[str]:
+    """Why ``data`` cannot be compared, or None.
+
+    Checks only the fields the comparison reads. A present but malformed
+    ``components`` is refused rather than read as empty: every component would
+    look removed, and removals do not fail a diff.
+    """
+    if not isinstance(data, dict):
+        return "top level is not a JSON object"
+    components = data.get("components", [])
+    if not isinstance(components, list):
+        return "'components' is not a list"
+    for i, c in enumerate(components):
+        where = f"component {i}"
+        if not isinstance(c, dict):
+            return f"{where} is not an object"
+        if not isinstance(c.get("name"), str):
+            return f"{where} has no text 'name'"
+        if not isinstance(c.get("description") or "", str):
+            return f"{where} has a 'description' that is not text"
+        hashes = c.get("hashes") or []
+        if not isinstance(hashes, list) or not all(isinstance(h, dict) for h in hashes):
+            return f"{where} has 'hashes' that are not a list of objects"
+        if not all(isinstance(h.get("content") or "", str) for h in hashes):
+            return f"{where} has a hash whose 'content' is not text"
+    return None
+
+
 class SBOMDiff:
     RISK_LEVELS = {"UNKNOWN": 0, "LOW": 1, "MEDIUM": 2, "HIGH": 3, "CRITICAL": 4}
 
@@ -36,7 +69,11 @@ class SBOMDiff:
 
     def _load(self, path: Path) -> dict:
         with open(path, "rb") as f:
-            return json.load(f)
+            data = json.load(f)
+        problem = _shape_problem(data)
+        if problem:
+            raise InvalidSBOMError(f"{path.name}: {problem}")
+        return data
 
     def _get_risk(self, component: dict) -> str:
         desc = component.get("description", "")

@@ -105,5 +105,5 @@ build-backend = "poetry.core.masonry.api"
 aisbom = "aisbom.cli:app"
 
 [tool.pytest.ini_options]
-addopts = "--cov=aisbom --cov-fail-under=85"
+addopts = "--cov=aisbom --cov-fail-under=95"
 

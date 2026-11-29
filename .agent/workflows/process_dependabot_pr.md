@@ -29,7 +29,7 @@ description: Process and merge a Dependabot PR after verification. Usage: Replac
 
 6. Smoke Test #2: Check Coverage
    ```bash
-   poetry run pytest --cov=aisbom --cov-fail-under=85
+   poetry run pytest --cov=aisbom --cov-fail-under=95
    ```
 
 7. Smoke Test #3: Info

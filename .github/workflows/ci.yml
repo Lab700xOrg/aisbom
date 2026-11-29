@@ -36,7 +36,7 @@ jobs:
         run: poetry run pytest
         
       - name: Smoke Test #2 - Check Coverage
-        run: poetry run pytest --cov=aisbom --cov-fail-under=85
+        run: poetry run pytest --cov=aisbom --cov-fail-under=95
         
       - name: Smoke Test #3 - Info
         run: poetry run aisbom info

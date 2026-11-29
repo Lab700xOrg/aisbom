@@ -5,7 +5,7 @@ These steps must be followed for every Dependabot PR. Reviewers/editors can upda
 ## Authorization & Policy
 - Do not auto-merge without verification.
 - Review the PR scope before running the workflow.
-- Maintain coverage ≥85%.
+- Maintain coverage ≥95%.
 
 ## Process (Automated Workflow)
 We have established an agentic workflow to handle these PRs securely and consistently.
