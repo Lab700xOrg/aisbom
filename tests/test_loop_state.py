@@ -79,6 +79,32 @@ class TestRecordFailure:
         # A "new process" reads the same file fresh from disk.
         assert loop_state.record_failure("HTTPError", "401", "huggingface") == 3
 
+    @pytest.mark.parametrize("count", [None, "many", [1]])
+    def test_unusable_stored_count_restarts_at_one(self, state_dir, count):
+        loop_state.record_failure("HTTPError", "401", "huggingface")
+        path = state_dir / "loop_state.json"
+        path.write_text(json.dumps({**json.loads(path.read_text()), "count": count}))
+        assert loop_state.record_failure("HTTPError", "401", "huggingface") == 1
+
+    def test_failed_write_keeps_the_old_state_and_leaves_no_temp_file(self, state_dir, monkeypatch):
+        loop_state.record_failure("HTTPError", "401", "huggingface")
+
+        def refuse(self, target):
+            raise OSError("disk full")
+
+        monkeypatch.setattr("pathlib.Path.replace", refuse)
+        assert loop_state.record_failure("HTTPError", "401", "huggingface") == 2
+        assert json.loads((state_dir / "loop_state.json").read_text())["count"] == 1
+        assert not (state_dir / "loop_state.json.tmp").exists()
+
+    def test_bookkeeping_errors_never_reach_the_scan(self, monkeypatch):
+        def boom():
+            raise RuntimeError("unexpected")
+
+        monkeypatch.setattr("aisbom.loop_state._load_state", boom)
+        assert loop_state.record_failure("HTTPError", "401", "huggingface") == 1
+        loop_state.record_success("huggingface")  # must not raise
+
 
 # ============================================================================
 # record_success()
