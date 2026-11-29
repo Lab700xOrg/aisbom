@@ -7,6 +7,7 @@ import importlib.metadata
 from enum import Enum
 from rich.console import Console
 from rich.table import Table
+from rich.markup import escape
 from rich.panel import Panel
 from .mock_generator import create_mock_malware_file, create_mock_restricted_file, create_mock_gguf, create_demo_diff_sboms, create_mock_broken_file
 from pathlib import Path
@@ -2014,7 +2015,7 @@ def diff(
         differ = SBOMDiff(path_old, path_new)
         result = differ.compare()
     except Exception as e:
-        console.print(f"[bold red]Error parsing SBOMs:[/bold red] {e}")
+        console.print(f"[bold red]Error parsing SBOMs:[/bold red] {escape(str(e))}")
         telemetry_threads.append(telemetry.post_event(
             "cli_error",
             {"command": "diff", "error_type": type(e).__name__},
