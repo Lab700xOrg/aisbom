@@ -116,7 +116,14 @@ def test_invalid_summary_path_does_not_raise(run, monkeypatch):
 def test_undecodable_filename_still_produces_a_summary(run, summary):
     # A lone surrogate, as Python decodes a non-UTF-8 filename.
     run(sbom=_sbom("bad\udce9.pt"))
-    assert "`bad?.pt`" in summary.read_text(encoding="utf-8")
+    assert "`bad\ufffd.pt`" in summary.read_text(encoding="utf-8")
+
+
+def test_unencodable_body_is_still_written(summary):
+    # Names are cleaned when rendered; the writer must not depend on that.
+    from action.post_comment import _write_job_summary
+    assert _write_job_summary("bad\udce9") is None
+    assert "bad?" in summary.read_text(encoding="utf-8")
 
 
 def test_summary_stays_under_the_step_limit(run, summary):
