@@ -337,6 +337,10 @@ _ONNX_TOP_LEVEL_WIRE_TYPES = {
 }
 ONNX_MAX_IR_VERSION = 32
 
+# A tensor's shape is the file's own claim. No real model comes near this, and
+# a count above it is not worth recording.
+SAFETENSORS_MAX_PARAMETERS = 2**63 - 1
+
 # Simple blocklist for license keywords that imply legal risk in commercial software
 RESTRICTED_LICENSES = ["non-commercial", "cc-by-nc", "agpl", "commons clause"]
 
@@ -1840,7 +1844,13 @@ class DeepScanner:
                 if isinstance(dim, bool) or not isinstance(dim, int) or dim < 0:
                     return None
                 product *= dim
+                # Checked per step: the header can name dimensions whose
+                # product is too long to print.
+                if product > SAFETENSORS_MAX_PARAMETERS:
+                    return None
             total += product
+            if total > SAFETENSORS_MAX_PARAMETERS:
+                return None
         return total
 
     @staticmethod
