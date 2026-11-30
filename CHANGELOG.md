@@ -14,6 +14,8 @@
 
 - **The Action's telemetry has one new param, `is_fork_pr`.** When the PR comment can't be posted, `github_action_run` carries `true`, `false` or `unknown`. No repo name or id is sent.
 
+- **The standalone binaries read a few unusual `requirements.txt` lines differently.** They now include `packaging` 26.4 instead of 26.3. Three kinds of line that 1.8.1 listed are now left out of the SBOM, with the warning described under Fixed: `foo===` with no version, a URL containing a non-breaking or em space, and a marker nested more than 200 parentheses deep. `foo===1.0, >=0.5`, with the space after the comma, was left out and is now listed. Exit codes are unchanged. A `pip` install can already have 26.4, because the allowed range is unchanged.
+
 ### Fixed
 
 - **`aisbom diff` refuses files it can't compare.** The error names the file and says that `diff` reads CycloneDX SBOMs only. Refused: SPDX 2.3 and 3.0 files (what `scan --format spdx` writes), both VEX files that `scan --vex` writes, a file whose `bomFormat` is not `CycloneDX`, and a JSON object with neither `bomFormat` nor `components`. To compare, pass the SBOM that `scan --format json` writes. A CycloneDX SBOM with no components, which a scan that finds nothing writes, still compares, and so does a file with a `components` list and no `bomFormat`.
