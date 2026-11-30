@@ -44,6 +44,55 @@ def test_names_that_are_never_data_need_no_call(name):
 
 
 @pytest.mark.parametrize("template", [
+    "{{ ['subprocess'] }}",
+    "{%- for x in ['popen'] -%}{{ x }}{% endfor %}",
+    "{% if x in ['subprocess'] %}{% elif x not in ['popen'] %}{% endif %}",
+    "{% if ['popen'] %}{% endif %}{%- if ['popen'] %}{% endif %}",
+    "{% set a = ['popen'] %}{{ f(['popen'], ['popen']) }}{{ {'k': ['popen']} }}",
+    "{{ a if b else ['popen'] }}{{ a or ['popen'] }}{{ a and ['popen'] }}",
+    "{{ a.b in ['popen'] }}{{ a['b'] in ['popen'] }}{{ f(a) in ['popen'] }}{{ 'a' in ['popen'] }}",
+    "{{ a ~ ['popen'] }}{{ a + ['popen'] }}{{ a == ['popen'] }}{{ [['popen']] }}",
+])
+def test_a_list_is_not_a_lookup(template):
+    assert scan_jinja_template(template) == []
+
+
+@pytest.mark.parametrize("template", [
+    "{{ x ['popen'] }}",
+    "{{ x.y['popen'] }}{{ 1 }}",
+    "{{ f(x)['popen'] }}",
+    "{{ x[0]['popen'] }}",
+    "{{ {}['popen'] }}",
+    "{{ ''['popen'] }}",
+    "{{ in['popen'] }}",
+    "{% if in['popen'] %}{% endif %}",
+    "{% if if['popen'] %}{% endif %}",
+    "{{ not in['popen'] }}",
+    "{{ a in in['popen'] }}",
+    "{{ a if else['popen'] }}",
+    "{{ a not in or['popen'] }}",
+    "{{ x.in['popen'] }}",
+    "{{ x.not['popen'] }}",
+    "{{ 1 - not['popen'] }}",
+    "{{ a ~ not['popen'] }}",
+    "{{ elif['popen'] }}",
+    "{% elif in['popen'] %}",
+    "{{ not not in['popen'] }}",
+    "{{ x is y if['popen'] }}",
+    "{{ x is not y.z if['popen'] }}",
+    "{{ x is and in['popen'] }}",
+    "{{ x is" + " " * 500 + "y if['popen'] }}",
+    "{{ x is not" + " y." * 200 + "z if['popen'] }}",
+    "{{ x is " + "y" * 500 + " if['popen'] }}",
+    "{{ " + "x" * 400 + " is " + "y" * 115 + " if['popen'] }}",
+    "{{ x" + " " * 200 + "['popen'] }}",
+    "{{ " + "in " * 20 + "['popen'] }}",
+])
+def test_a_lookup_is_not_a_list(template):
+    assert "JINJA_DANGEROUS_CALL: popen" in scan_jinja_template(template)
+
+
+@pytest.mark.parametrize("template", [
     "{{ ''['__cl' ~ 'ass__'] }}",
     "{{ ''['__cl' 'ass__'] }}",
     "{{ ''['__cl' + 'ass__'] }}",

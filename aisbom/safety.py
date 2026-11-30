@@ -1034,6 +1034,19 @@ _JINJA_JOINED_LITERALS = re.compile(_JINJA_JOINED)
 # A string subscript, and whether its result is called.
 _JINJA_SUBSCRIPT = re.compile(r"\[[\s(]*(" + _JINJA_JOINED + r")[\s)]*\](?:[\s)]*(\())?")
 
+_JINJA_WHITESPACE = re.compile(r"\s+")
+_JINJA_WORD_END = re.compile(r"\w$")
+_JINJA_TAG_NAME_END = re.compile(r"\{%[-+]?\s*\w+$")
+_JINJA_AFTER_OPERAND = re.compile(
+    r"((?<!\w)\w+|[)\]}])\s*(?<![\w.])(?:not\s+in|in|and|or|if|else)$"
+)
+# A word after one of these is a test or a tag name, not an operand.
+_JINJA_NOT_OPERAND = re.compile(
+    r"(?:(?<!\w)is(?:\s+not)?\s*(?:\w+\s*\.\s*)*|\{%[-+]?\s*)$"
+)
+_JINJA_DOTTED_END = re.compile(r"(?:(?<!\w)\w+\s*\.\s*)+$")
+_JINJA_KEYWORDS = frozenset({"in", "is", "and", "or", "if", "else", "not"})
+
 # Names with no plausible use as a data key, reported without a call.
 # `x['system']` is not one: templates look roles up that way.
 _JINJA_SUBSCRIPT_NAMES = ("popen", "Popen", "check_output", "subprocess", "importlib")
@@ -1147,6 +1160,34 @@ def _jinja_code(template: str) -> Tuple[str, List[str]]:
         return " ".join(parts), literals
 
 
+def _opens_jinja_list(code: str, start: int) -> bool:
+    """True if the ``[`` at ``start`` plainly opens a list, not a lookup.
+
+    It does after punctuation, after a tag's name, and after a keyword that
+    follows a plain operand. Jinja lets a template name a variable ``in`` or
+    ``else``, so a keyword anywhere else is taken as one, and anything unclear
+    is taken as a lookup.
+    """
+    before = code[max(0, start - 128):start].rstrip()
+    if not before:
+        return False
+    if before[-1] not in ")]}" and not _JINJA_WORD_END.search(before):
+        return True
+    if _JINJA_TAG_NAME_END.search(before):
+        return True
+    keyword = _JINJA_AFTER_OPERAND.search(before)
+    if not keyword:
+        return False
+    # `x is y if[...]` passes the lookup to the test `y`.
+    operand = keyword.group(1)
+    head = _JINJA_DOTTED_END.sub("", before[:keyword.start()])
+    if start > 128 and len(head) < 16:
+        return False  # Too long to see what comes before the operand.
+    return operand not in _JINJA_KEYWORDS and not _JINJA_NOT_OPERAND.search(
+        before[:keyword.start()]
+    )
+
+
 def _jinja_string(marks: str, literals: List[str]) -> str:
     """The value Jinja gives a run of joined literals, escapes decoded."""
     values = []
@@ -1225,9 +1266,14 @@ def scan_jinja_template(template: str) -> List[str]:
 
     # `x['system'](...)` is the same call as `x.system(...)`.
     subscripts = set()
-    for run, called in _JINJA_SUBSCRIPT.findall(code):
+    # Whitespace is collapsed so that padding can't push context out of view.
+    compact = _JINJA_WHITESPACE.sub(" ", code)
+    for match in _JINJA_SUBSCRIPT.finditer(compact):
+        run, called = match.groups()
         name = _jinja_string(run, literals)
-        if called or name in _JINJA_SUBSCRIPT_NAMES:
+        if called or (
+            name in _JINJA_SUBSCRIPT_NAMES and not _opens_jinja_list(compact, match.start())
+        ):
             subscripts.add(name)
 
     # Call and context checks run against code only, so that neither prose about
