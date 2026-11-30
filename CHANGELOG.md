@@ -18,6 +18,10 @@
 
 - **A safetensors file whose license isn't text no longer stops the scan.** A list, object, number or boolean in the header's `license` crashed CycloneDX output, so no SBOM was written for any file. The file is now reported under "Could not read" with exit `1`, and the rest of the scan completes. An empty list or object, `0` and `false` are reported too; they used to pass with exit `0`. A `null` license still counts as none.
 
+- **A GGUF chat template's printed text is no longer read as code.** Text outside `{{ }}` and `{% %}`, or inside `{% raw %}`, can't make a call, but a phrase such as "operating system." in a bundled prompt scored CRITICAL. Attribute names such as `__class__` and the `|attr()` filter are still reported anywhere in the template, because a template can capture its own text and use it as an attribute name. Templates written for an engine with custom delimiters are no longer checked for calls outside the standard ones.
+
+- **Text in a chat template can no longer hide a call.** Two apostrophes in ordinary text, a `{#` inside a string, or a quote inside `{% raw %}` made the scanner skip the code between them, so a call to `os.system` could be missed and the file rated LOW. A template whose blocks don't close is now read to the end with nothing skipped. Inclusion tags written `{%+` are reported, and a template of repeated `{#` no longer slows the scan. Models that passed before can now be CRITICAL.
+
 ## 1.8.1 — 2026-11-29
 
 > **If you use the GitHub Action, update to this release.** A crafted license in a model file could turn a CRITICAL finding into "No CRITICAL or HIGH risks found" in the Action's PR comment. Workflows on `@v1` get the fix automatically. Workflows pinned to a tag or commit need to move to `v1.8.1`. The scanner and its output are the same as in 1.8.0.

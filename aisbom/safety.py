@@ -4,7 +4,7 @@ import io
 import json
 import pickletools
 import re
-from typing import Any, Dict, List, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 # The "Blocklist" of dangerous modules and functions
 # If a model tries to import these, it is trying to break out of the sandbox.
@@ -973,7 +973,7 @@ _JINJA_CONTEXT_LEAKS = (
 )
 
 # Tags that pull in another template — a file read chosen by the model author.
-_JINJA_INCLUSION = re.compile(r"\{%-?\s*(include|extends|import|from)\b")
+_JINJA_INCLUSION = re.compile(r"\{%[-+]?\s*(include|extends|import|from)\b")
 
 # Templates are metadata, not weights; anything past this is not a chat format.
 JINJA_TEMPLATE_MAX_CHARS = 256 * 1024
@@ -1000,7 +1000,7 @@ def _call_pattern(token: str) -> re.Pattern:
     * ``.name``   — reached as an attribute
     * ``name.``   — used as a module
 
-    Combined with literal-stripping below, a role comparison no longer matches.
+    Combined with `_jinja_code` below, neither a role comparison nor prose matches.
     """
     escaped = re.escape(token)
     return re.compile(
@@ -1009,23 +1009,109 @@ def _call_pattern(token: str) -> re.Pattern:
     )
 
 
-# Jinja comments carry no behaviour, so their contents are not evidence.
-_JINJA_COMMENT = re.compile(r"\{#.*?#\}", re.DOTALL)
-
 # Single- or double-quoted string literals.
 _JINJA_STRING_LITERAL = re.compile(r"'[^'\\]*(?:\\.[^'\\]*)*'|\"[^\"\\]*(?:\\.[^\"\\]*)*\"", re.DOTALL)
 
+_JINJA_OPENER = re.compile(r"\{[{%#]")
+_JINJA_RAW_OPEN = re.compile(r"\{%[-+]?\s*raw\s*-?%\}")
+_JINJA_RAW_CLOSE = re.compile(r"\{%[-+]?\s*endraw\s*[-+]?%\}")
 
-def _strip_literals_and_comments(template: str) -> str:
-    """Remove comments and quoted strings, keeping the code around them.
+# What matters inside a block: quotes, brackets, the end delimiters, and
+# characters that no Jinja expression may contain outside a string.
+_JINJA_BLOCK_POINT = re.compile(r"%\}|\}\}|['\"(){}\[\]\\`$?@&^#]")
+_JINJA_CLOSERS = {"(": ")", "[": "]", "{": "}"}
 
-    Only used for the *call* check. The escape-token and `attr` checks
-    deliberately run against the raw template, because ``|attr('__class__')``
-    hides its payload inside a string literal — stripping literals there would
-    remove the very evidence being looked for.
+
+def _read_jinja_block(template: str, start: int) -> Optional[Tuple[str, int]]:
+    """Read the ``{{ }}`` or ``{% %}`` block opening at ``start``.
+
+    Returns the block's code with string literals blanked, and the position
+    just past it. Returns ``None`` if the block is malformed or never closes.
+
+    As in Jinja, an end delimiter only counts outside strings and brackets, so
+    neither ``{{ '}}' ~ f() }}`` nor ``{{ {'a': {}} }}`` ends early.
     """
-    without_comments = _JINJA_COMMENT.sub(" ", template)
-    return _JINJA_STRING_LITERAL.sub(" ", without_comments)
+    end_delimiter = "}}" if template[start + 1] == "{" else "%}"
+    parts = [template[start:start + 2]]
+    expected: List[str] = []
+    pos = start + 2
+    while True:
+        match = _JINJA_BLOCK_POINT.search(template, pos)
+        if match is None:
+            return None
+        parts.append(template[pos:match.start()])
+        point = match.group()
+        pos = match.end()
+
+        if point == end_delimiter and not expected:
+            parts.append(point)
+            return "".join(parts), pos
+        if len(point) == 2:
+            # Not the end here: step over one character and read on, so the
+            # bracket in it is still counted.
+            point = point[0]
+            pos -= 1
+            if point == "%":
+                parts.append(point)
+                continue
+
+        if point in "'\"":
+            literal = _JINJA_STRING_LITERAL.match(template, match.start())
+            if literal is None:
+                return None
+            parts.append(" ")
+            pos = literal.end()
+            continue
+        if point in _JINJA_CLOSERS:
+            expected.append(_JINJA_CLOSERS[point])
+        elif not expected or expected.pop() != point:
+            return None
+        parts.append(point)
+
+
+def _jinja_code(template: str) -> str:
+    """Return only the parts of a template that can execute.
+
+    Output text, comments and ``raw`` sections are dropped, and string literals
+    inside blocks are blanked. These have to be told apart in one pass: a quote
+    in output text opens no string, and a ``{#`` inside a string opens no
+    comment. Removing them one kind at a time lets a template hide a call.
+
+    Where the structure can't be followed, the rest of the template is returned
+    unstripped, so a malformed template is read more closely rather than less.
+
+    Only used for the call, context and inclusion checks. The escape-token and
+    ``attr`` checks run against the whole template. Their payloads hide inside
+    string literals, and in output text too: ``{% set c %}__class__{% endset %}``
+    captures that text, and ``{{ ''[c] }}`` then uses it as an attribute name.
+    """
+    parts: List[str] = []
+    pos = 0
+    while True:
+        opener = _JINJA_OPENER.search(template, pos)
+        if opener is None:
+            return " ".join(parts)
+        start = opener.start()
+
+        if opener.group() == "{#":
+            end = template.find("#}", start + 2)
+            if end >= 0:
+                pos = end + 2
+                continue
+        elif raw := _JINJA_RAW_OPEN.match(template, start):
+            close = _JINJA_RAW_CLOSE.search(template, raw.end())
+            if close:
+                pos = close.end()
+                continue
+        else:
+            block = _read_jinja_block(template, start)
+            if block:
+                code, pos = block
+                parts.append(code)
+                continue
+
+        parts.append(template[start:])
+        return " ".join(parts)
 
 
 _JINJA_ESCAPE_PATTERNS = tuple((t, _word_pattern(t)) for t in _JINJA_ESCAPE_TOKENS)
@@ -1066,8 +1152,8 @@ def scan_jinja_template(template: str) -> List[str]:
             f"analyzed first {JINJA_TEMPLATE_MAX_CHARS}"
         )
 
-    # Escape tokens and the attr filter are searched in the *raw* text: the
-    # `|attr('__class__')` bypass carries its payload inside a string literal.
+    # Escape tokens and the attr filter are searched in the whole text: string
+    # literals and output text can both carry an attribute name.
     for token, pattern in _JINJA_ESCAPE_PATTERNS:
         if pattern.search(subject):
             threats.append(f"JINJA_SANDBOX_ESCAPE: {token}")
@@ -1075,9 +1161,9 @@ def scan_jinja_template(template: str) -> List[str]:
     if _JINJA_ATTR_FILTER.search(subject):
         threats.append("JINJA_ATTR_FILTER")
 
-    # Call and context checks run against code only, with literals and comments
-    # removed, so that comparing a role to 'system' is not read as calling it.
-    code = _strip_literals_and_comments(subject)
+    # Call and context checks run against code only, so that neither prose about
+    # a "system." nor comparing a role to 'system' is read as calling it.
+    code = _jinja_code(subject)
 
     for token, pattern in _JINJA_CALL_PATTERNS:
         if pattern.search(code):
