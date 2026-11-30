@@ -1024,11 +1024,11 @@ _JINJA_CLOSERS = {"(": ")", "[": "]", "{": "}"}
 
 # Stands in for the n-th string literal in extracted code. Private-use
 # characters, removed from the template first, so no template can forge one.
-_JINJA_LITERAL_MARK = "{}"
-_JINJA_LITERAL_REF = re.compile("(\\d+)")
+_JINJA_LITERAL_MARK = "\ue000{}\ue001"
+_JINJA_LITERAL_REF = re.compile("\ue000(\\d+)\ue001")
 
 # Literals that Jinja joins into one string: adjacent, or with `~` or `+`.
-_JINJA_JOINED = r"\d+(?:[\s()~+]*\d+)*"
+_JINJA_JOINED = r"\ue000\d+\ue001(?:[\s()~+]*\ue000\d+\ue001)*"
 _JINJA_JOINED_LITERALS = re.compile(_JINJA_JOINED)
 
 # A string subscript, and whether its result is called.
@@ -1038,7 +1038,7 @@ _JINJA_WHITESPACE = re.compile(r"\s+")
 _JINJA_WORD_END = re.compile(r"\w$")
 _JINJA_TAG_NAME_END = re.compile(r"\{%[-+]?\s*\w+$")
 _JINJA_AFTER_OPERAND = re.compile(
-    r"((?<!\w)\w+|[)\]}])\s*(?<![\w.])(?:not\s+in|in|and|or|if|else)$"
+    r"((?<!\w)\w+|[)\]}\ue001])\s*(?<![\w.])(?:not\s+in|in|and|or|if|else)$"
 )
 # A word after one of these is a test or a tag name, not an operand.
 _JINJA_NOT_OPERAND = re.compile(
@@ -1171,7 +1171,7 @@ def _opens_jinja_list(code: str, start: int) -> bool:
     before = code[max(0, start - 128):start].rstrip()
     if not before:
         return False
-    if before[-1] not in ")]}" and not _JINJA_WORD_END.search(before):
+    if before[-1] not in ")]}\ue001" and not _JINJA_WORD_END.search(before):
         return True
     if _JINJA_TAG_NAME_END.search(before):
         return True

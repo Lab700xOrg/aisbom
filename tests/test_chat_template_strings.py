@@ -154,7 +154,7 @@ def test_ordinary_code_is_clean(template):
 
 
 def test_a_template_cannot_forge_a_literal_mark():
-    template = "{{ x[0] }}{{ '__cl' }}9{{ ( 9"
+    template = "{{ x[\ue0000\ue001] }}{{ '__cl' }}\ue0009\ue001{{ ( \ue0009\ue001"
     assert scan_jinja_template(template) == []
 
 
