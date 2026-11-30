@@ -10,6 +10,8 @@
 
 ### Changed
 
+- **Raw tensor files under a PyTorch extension are rated `MEDIUM (Unidentified Binary)`, not `CRITICAL (Legacy Binary)`.** This covers a `.pt`, `.pth` or `.bin` in no recognised format that no pickle loader could read far enough to import anything. **A scan whose only CRITICAL findings were such files now exits `0` instead of `2`**, with or without `--strict`. Failing to parse as a pickle is not enough: a file that imports something and then breaks is still CRITICAL, and so are archives, compressed data, NumPy and HDF5 files and executables under these extensions. These components no longer carry `aisbom:format = pickle` or the pickle opcode properties. If the file is longer than the 10 MB scanned, they carry `aisbom:pickle:scan_incomplete`.
+
 - **The Action's telemetry has one new param, `is_fork_pr`.** When the PR comment can't be posted, `github_action_run` carries `true`, `false` or `unknown`. No repo name or id is sent.
 
 ### Fixed

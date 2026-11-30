@@ -83,6 +83,12 @@ def build_component_properties(art: Dict[str, Any]) -> List[Tuple[str, str]]:
         if unreadable_type:
             props.append(("aisbom:unreadable_type", str(unreadable_type)))
 
+    # An unidentified binary claims no format either, but bytes past the scan
+    # window still have to be declared, or the component reads as fully checked.
+    art_details = art.get("details") or {}
+    if art_details.get("unidentified_reason") and art_details.get("scan_incomplete"):
+        props.append(("aisbom:pickle:scan_incomplete", "true"))
+
     fmt = _format_for(art)
     if fmt is None:
         return props
