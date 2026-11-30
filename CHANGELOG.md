@@ -22,7 +22,13 @@
 
 - **A pickle that resembles a compressed file is now disassembled.** Some pickles begin with bytes that also look like a zlib or bzip2 header. In a `.pkl`, `.joblib`, `.dill` or `.pickle` file these were reported as `MEDIUM (Unscanned Container: …)` and no import was read. If the compression can't be opened, or a pickle could start with the same bytes, the file itself is now scanned as a pickle. One that turns out to be an ordinary pickle is reported as `MEDIUM (Pickle Present)`.
 
-- **Filler bytes can no longer exhaust the search for imports in bytes that don't disassemble.** Filler placed ahead of a payload could use up the search's limits, and a quarter of a megabyte of it took about 30 seconds. Only known dangerous names count towards the limit now, and the 10 MB filler files we tested each take under 5 seconds.
+- **Python 2 names that Python 3 rewrites on load are now checked.** Below pickle protocol 3, Python reads `__builtin__.eval` as `builtins.eval` and `commands.getoutput` as `subprocess.getoutput`. Without `--strict` these were not recognized, and the file was not rated CRITICAL. They are reported as the file spells them.
+
+- **Strings written with the older pickle opcodes are now read, and what is on the stack is followed.** A module or function name pushed by `STRING`, `BINSTRING` or `SHORT_BINSTRING` was ignored, so `os.system` built that way, or an `operator.methodcaller("system")` call, was missed with or without `--strict`. Names that were missed because a decoy string was pushed and popped, or because the arguments came from the pickle's memo, are found too. An unidentified binary that spells such an import anywhere stays `CRITICAL (Legacy Binary)`. An ordinary large pickle takes about as long to read as before. Filler made of these opcodes can take several times as long.
+
+- **A compressed pickle that is damaged near the end no longer hides its contents.** One wrong checksum byte in a compressed `.joblib`, `.pkl`, `.dill` or `.pickle` made the scanner discard everything it had decompressed and report `MEDIUM (Unscanned Container: …)`. A loader can run the payload before it reaches the checksum. What was decompressed is now scanned, and the file is marked incomplete: `MEDIUM (Pickle Scan Incomplete)` if nothing dangerous is found. Files that passed before can now be CRITICAL.
+
+- **Filler bytes can no longer exhaust the search for imports in bytes that don't disassemble.** Filler placed ahead of a payload could use up the search's limits, and a quarter of a megabyte of it took about 30 seconds. Only known dangerous names count towards the limit now, and the 10 MB filler files we tested each take under 10 seconds on a recent laptop.
 
 ### Fixed
 

@@ -1,9 +1,11 @@
+import _compat_pickle
 import base64
 import binascii
 import io
 import json
 import pickletools
 import re
+from functools import lru_cache
 from typing import Any, Dict, List, Optional, Set, Tuple
 
 # The "Blocklist" of dangerous modules and functions
@@ -306,6 +308,33 @@ PICKLE_MAX_STREAMS = 50_000
 PICKLE_SCAN_INCOMPLETE = "PICKLE_SCAN_INCOMPLETE"
 
 
+def _resolved_import(module: str, name: str, protocol: int) -> Tuple[str, str]:
+    """The import the unpickler makes when a pickle names ``module.name``.
+
+    Below protocol 3 it rewrites Python 2 names to their Python 3 equivalents,
+    so ``__builtin__.eval`` and ``commands.getoutput`` are real imports. The
+    tables are the interpreter's own.
+    """
+    if protocol >= 3:
+        return module, name
+    renamed = _compat_pickle.NAME_MAPPING.get((module, name))
+    if renamed:
+        return renamed
+    return _compat_pickle.IMPORT_MAPPING.get(module, module), name
+
+
+def _imports_a_sink(module: str, name: str, protocol: int) -> bool:
+    """`is_dangerous_global`, for the name as written or as rewritten."""
+    return is_dangerous_global(module, name) or is_dangerous_global(
+        *_resolved_import(module, name, protocol)
+    )
+
+
+# Protocol to assume for bytes whose header is out of reach: the one that
+# rewrites names, so that a rewritten sink is not missed.
+_UNKNOWN_PROTOCOL = 0
+
+
 def _pushes_str(opcode_name: str) -> bool:
     """True for an opcode that pushes a `str`.
 
@@ -317,6 +346,136 @@ def _pushes_str(opcode_name: str) -> bool:
     )
 
 
+class _Opaque:
+    """A value on the simulated stack that matters for what is inside it.
+
+    ``import_`` is the ``(module, name)`` it was imported by. ``sink`` is the
+    first sink-shaped string in it, settled when the value is built so that a
+    deeply shared tuple is never walked.
+    """
+
+    __slots__ = ("import_", "sink")
+
+    def __init__(self, import_=None, sink=None):
+        self.import_ = import_
+        self.sink = sink
+
+
+def _sink_inside(values) -> Optional[str]:
+    """The first sink-shaped string among stack values, or inside one."""
+    for value in values:
+        if isinstance(value, _Opaque):
+            if value.sink is not None:
+                return value.sink
+        elif dual_use_argument_is_dangerous(value):
+            return value
+    return None
+
+
+# How the walk handles an opcode. Small integers, because every opcode of every
+# file is dispatched on one.
+(_OP_PUSH, _OP_NOTHING, _OP_STRING, _OP_GET, _OP_PUT, _OP_MEMOIZE, _OP_MARK, _OP_DUP,
+ _OP_POP, _OP_TUPLE, _OP_KEEP, _OP_OTHER, _OP_IMPORT, _OP_STACK_GLOBAL, _OP_CALL,
+ _OP_STOP, _OP_PROTO) = range(17)
+
+
+@lru_cache(maxsize=None)
+def _opcode_kinds() -> Dict[str, Tuple[int, int, bool, int]]:
+    """``{name: (kind, pops, pops_to_mark, pushes)}``, from `pickletools`."""
+    named = {
+        "GET": _OP_GET, "BINGET": _OP_GET, "LONG_BINGET": _OP_GET,
+        "PUT": _OP_PUT, "BINPUT": _OP_PUT, "LONG_BINPUT": _OP_PUT,
+        "MEMOIZE": _OP_MEMOIZE, "MARK": _OP_MARK, "DUP": _OP_DUP, "POP": _OP_POP,
+        "TUPLE": _OP_TUPLE, "TUPLE1": _OP_TUPLE, "TUPLE2": _OP_TUPLE, "TUPLE3": _OP_TUPLE,
+        # These change the value under their arguments and leave it there.
+        "BUILD": _OP_KEEP, "APPEND": _OP_KEEP, "APPENDS": _OP_KEEP, "SETITEM": _OP_KEEP,
+        "SETITEMS": _OP_KEEP, "READONLY_BUFFER": _OP_KEEP,
+        "GLOBAL": _OP_IMPORT, "INST": _OP_IMPORT, "STACK_GLOBAL": _OP_STACK_GLOBAL,
+        "REDUCE": _OP_CALL, "NEWOBJ": _OP_CALL, "NEWOBJ_EX": _OP_CALL, "OBJ": _OP_CALL,
+        "STOP": _OP_STOP, "PROTO": _OP_PROTO,
+    }
+    kinds = {}
+    for opcode in pickletools.opcodes:
+        before, after = opcode.stack_before, opcode.stack_after
+        to_mark = pickletools.markobject in before
+        # What lies under the MARK is popped one by one, the rest as a slice.
+        pops = before.index(pickletools.markobject) if to_mark else len(before)
+        if _pushes_str(opcode.name):
+            kind = _OP_STRING
+        elif opcode.name in named:
+            kind = named[opcode.name]
+        elif before:
+            kind = _OP_OTHER
+        else:
+            kind = _OP_PUSH if after else _OP_NOTHING
+        kinds[opcode.name] = (kind, pops, to_mark, len(after))
+    return kinds
+
+
+class _PickleStack:
+    """The unpickler's stack and memo, tracking strings, tuples and imports.
+
+    Strings are kept as ``str``, tuples and imports as `_Opaque`, and any other
+    value is None. It is a simulation of which value is where, never of what a
+    call returns. An underflow, which ends a real load, is read as an unknown
+    value so that the rest of the stream is still examined.
+    """
+
+    def __init__(self):
+        self.values: List[Any] = []
+        self.marks: List[int] = []
+        self.memo: Dict[int, Any] = {}
+
+    def top(self):
+        return self.values[-1] if self.values else None
+
+    def pop(self):
+        if self.marks and self.marks[-1] >= len(self.values):
+                # Only POP may remove a MARK. Nothing may take a value from under one.
+            return None
+        return self.values.pop() if self.values else None
+
+    def pop_to_mark(self) -> List[Any]:
+        height = self.marks.pop() if self.marks else 0
+        items = self.values[height:]
+        del self.values[height:]
+        return items
+
+    def step(self, effect, import_=None) -> List[Any]:
+        """Apply an opcode that consumes values; return them, lowest first."""
+        kind, pops, to_mark, pushes = effect
+        values = self.values
+        # With no MARK, or values above the last one, pops are a plain slice.
+        if not to_mark and len(values) - (self.marks[-1] if self.marks else 0) >= pops:
+            at = len(values) - pops
+            used = values[at:]
+            del values[at:]
+        else:
+            used = self.pop_to_mark() if to_mark else []
+            if pops:
+                used = [self.pop() for _ in range(pops)][::-1] + used
+
+        if not pushes:
+            return used
+        result = None
+        if kind == _OP_KEEP:
+            result = used[0]
+        elif import_ is not None:
+            result = _Opaque(import_=import_)
+        elif kind == _OP_TUPLE:
+            sink = _sink_inside(used)
+            if sink is not None:
+                result = _Opaque(sink=sink)
+        values.append(result)
+        return used
+
+    def pop_value_or_mark(self) -> None:
+        if self.marks and self.marks[-1] >= len(self.values):
+            self.marks.pop()
+        elif self.values:
+            self.values.pop()
+
+
 def _scan_single_stream(data: bytes, start: int, strict_mode: bool, threats: List[str],
                         stream=None):
     """Disassemble one pickle from ``start``; return the offset past its STOP.
@@ -326,7 +485,6 @@ def _scan_single_stream(data: bytes, start: int, strict_mode: bool, threats: Lis
     threats found before that point are still recorded — a corrupt tail must not
     discard what the front of the stream already revealed.
     """
-    memo = []  # recent string values, for STACK_GLOBAL
     # `STACK_GLOBAL` takes its module and name from the stack, and either can get
     # there from the pickle's *memo table* rather than from a literal immediately
     # before it. A real joblib file does exactly that:
@@ -338,14 +496,13 @@ def _scan_single_stream(data: bytes, start: int, strict_mode: bool, threats: Lis
     #
     # Watching only the literals resolves that as `dtype.dtype`, which is both a
     # false positive (the real global is allowlisted) and, on other shapes, a
-    # false negative — a genuinely dangerous global reached through the memo
-    # resolves to a module name that matches nothing in the tables.
-    #
-    # Tracking the table needs no stack simulation: a memo entry is always the
-    # value that was just pushed, so remembering the last push is enough.
-    memo_table: Dict[int, Any] = {}
-    memo_index = 0        # MEMOIZE assigns indices in order from zero
-    last_push: Any = None  # the value a MEMOIZE/PUT would record
+    # false negative. A literal can also be popped again before it is used, so
+    # the operands are read from a simulated stack.
+    stack = _PickleStack()
+    # The last two strings pushed stand in for an operand the stack can't know,
+    # such as the result of a call.
+    recent: List[str] = []
+    protocol = 0  # until a PROTO says otherwise
     # One buffer is reused across the whole walk; allocating a fresh view per
     # stream is what made a file of tiny pickles expensive.
     if stream is None:
@@ -357,9 +514,7 @@ def _scan_single_stream(data: bytes, start: int, strict_mode: bool, threats: Lis
     pending = {"ctor": None, "args": []}
     # INST imports *and* calls, so its arguments precede it and waiting for a
     # REDUCE would miss them. Any sink-shaped string earlier in the stream
-    # counts: between the memo, DUP and POP, which strings sit above the MARK is
-    # not something this walk can know, and ordinary picklers do not emit INST
-    # for these constructors.
+    # counts, and ordinary picklers do not emit INST for these constructors.
     earlier_sink_name = None
 
     def resolve(module, name):
@@ -374,64 +529,104 @@ def _scan_single_stream(data: bytes, start: int, strict_mode: bool, threats: Lis
             pending["ctor"] = (module, name)
             pending["args"] = []
             return
+        # Reported as the file spells it, judged also by what it becomes.
         if strict_mode:
-            if not _is_safe_import(module, name):
+            # The allowlist is applied to the spelling only: it accepts
+            # `itertools.imap`, and what that becomes (`map`) is no sink.
+            if (not _is_safe_import(module, name)
+                    or _imports_a_sink(module, name, protocol)):
                 threats.append(f"UNSAFE_IMPORT: {module}.{name}")
-        elif is_dangerous_global(module, name):
+        elif _imports_a_sink(module, name, protocol):
             threats.append(f"{module}.{name}")
+
+    def dual_label(ctor, argument):
+        module, name = ctor
+        label = f"{module}.{name}({argument!r})"
+        return f"UNSAFE_IMPORT: {label}" if strict_mode else label
 
     def settle_dual():
         ctor, args = pending["ctor"], pending["args"]
         if ctor and any(dual_use_argument_is_dangerous(a) for a in args):
-            module, name = ctor
             bad = next(a for a in args if dual_use_argument_is_dangerous(a))
-            label = f"{module}.{name}({bad!r})"
-            threats.append(f"UNSAFE_IMPORT: {label}" if strict_mode else label)
+            threats.append(dual_label(ctor, bad))
         pending["ctor"] = None
         pending["args"] = []
 
+    def judge_call(used):
+        # The same judgement from the stack, which also knows arguments that
+        # were built before the constructor and fetched from the memo.
+        called = used[0] if used else None
+        if not isinstance(called, _Opaque) or called.import_ not in DUAL_USE_CONSTRUCTORS:
+            return
+        sink = _sink_inside(used[1:])
+        if sink is not None:
+            label = dual_label(called.import_, sink)
+            if label not in threats:
+                threats.append(label)
+
+    kinds = _opcode_kinds()
+    values, marks, memo = stack.values, stack.marks, stack.memo
+
     try:
         for opcode, arg, pos in pickletools.genops(stream):
-            if (
-                earlier_sink_name is None
-                and _pushes_str(opcode.name)
-                and dual_use_argument_is_dangerous(arg)
-            ):
-                earlier_sink_name = arg
+            effect = kinds[opcode.name]
+            kind = effect[0]
 
-            if opcode.name in ("SHORT_BINUNICODE", "UNICODE", "BINUNICODE",
-                               "BINUNICODE8"):
-                memo.append(arg)
-                if len(memo) > 2:
-                    memo.pop(0)
-                last_push = arg
-                if pending["ctor"] is not None:
-                    pending["args"].append(arg)
-
-            elif opcode.name == "MEMOIZE":
-                memo_table[memo_index] = last_push
-                memo_index += 1
-
-            elif opcode.name in ("BINPUT", "PUT", "LONG_BINPUT"):
-                # Protocol 3 and below name the slot explicitly.
-                memo_table[arg] = last_push
-
-            elif opcode.name in ("BINGET", "GET", "LONG_BINGET"):
-                cached = memo_table.get(arg)
-                last_push = cached
-                if isinstance(cached, str):
-                    memo.append(cached)
-                    if len(memo) > 2:
-                        memo.pop(0)
+            if kind == _OP_STRING or kind == _OP_GET:
+                if kind == _OP_STRING:
+                    pushed = arg
+                    if earlier_sink_name is None and dual_use_argument_is_dangerous(arg):
+                        earlier_sink_name = arg
+                else:
+                    pushed = memo.get(arg)
+                values.append(pushed)
+                if type(pushed) is str:
+                    recent.append(pushed)
+                    if len(recent) > 2:
+                        del recent[0]
                     if pending["ctor"] is not None:
-                        pending["args"].append(cached)
+                        pending["args"].append(pushed)
 
-            else:
-                # Anything else that reaches the stack is not a string, so a
-                # MEMOIZE that follows must not record a stale one.
-                last_push = None
+            elif kind == _OP_PUSH:
+                values.append(None)
+            elif kind == _OP_MARK:
+                marks.append(len(values))
+            elif kind == _OP_DUP:
+                values.append(values[-1] if values else None)
+            elif kind == _OP_POP:
+                stack.pop_value_or_mark()
+            elif kind == _OP_PUT:
+                memo[arg] = stack.top()
+            elif kind == _OP_MEMOIZE:
+                # The unpickler's index is the number of slots in use, whatever
+                # their numbers.
+                memo[len(memo)] = stack.top()
+            elif kind == _OP_PROTO:
+                protocol = arg
 
-            if opcode.name in ("GLOBAL", "INST"):
+            elif kind == _OP_STACK_GLOBAL:
+                if not recent and (not values or (values[-1] is None and len(values) == 1)):
+                    # Nothing to import. Such runs are cheap filler.
+                    values[:] = (None,)
+                    continue
+                used = values[-2:]
+                stack.step(effect)
+                if not (len(used) == 2 and type(used[0]) is str and type(used[1]) is str):
+                    used = recent
+                if len(used) == 2:
+                    module, name = used
+                    values[-1] = _Opaque(import_=(module, name))
+                    # The module/name pair is not an argument to a pending
+                    # constructor; drop it from whatever was collected.
+                    for operand in (module, name):
+                        if pending["args"] and pending["args"][-1] == operand:
+                            pending["args"].pop()
+                    resolve(module, name)
+                # Cleared after use to avoid false positives
+                if recent:
+                    recent.clear()
+
+            elif kind == _OP_IMPORT:
                 # Arg is "module\nname"
                 if isinstance(arg, str) and "\n" in arg:
                     module, name = arg.split("\n", 1)
@@ -440,12 +635,13 @@ def _scan_single_stream(data: bytes, start: int, strict_mode: bool, threats: Lis
                     module, name = arg.split(" ", 1)
                 else:
                     module, name = None, None
-                if opcode.name == "INST" and (module, name) in DUAL_USE_CONSTRUCTORS:
+                inst = opcode.name == "INST"
+                # What INST leaves on the stack is an instance, not the import.
+                stack.step(effect, None if inst else (module, name))
+                if inst and (module, name) in DUAL_USE_CONSTRUCTORS:
                     if earlier_sink_name is not None:
-                        label = f"{module}.{name}({earlier_sink_name!r})"
-                        threats.append(f"UNSAFE_IMPORT: {label}" if strict_mode else label)
-                elif not (strict_mode and opcode.name == "INST" and module == "mport"
-                           and " " in name):
+                        threats.append(dual_label((module, name), earlier_sink_name))
+                elif not (strict_mode and inst and module == "mport" and " " in name):
                     # (Excluded: `import x` lines, which spell INST in a `.pth`
                     # path configuration. No real module is called `mport x`,
                     # and an allowlist would flag every such file.)
@@ -454,27 +650,21 @@ def _scan_single_stream(data: bytes, start: int, strict_mode: bool, threats: Lis
                     # this does not depend on one being there.
                     resolve(module, name)
 
-            elif opcode.name == "STACK_GLOBAL":
-                if len(memo) == 2:
-                    # The module/name pair is not an argument to a pending
-                    # constructor; drop it from whatever was collected.
-                    if pending["ctor"] is not None:
-                        for used in memo:
-                            if pending["args"] and pending["args"][-1] == used:
-                                pending["args"].pop()
-                    resolve(memo[0], memo[1])
-                # Clear memo after use to avoid false positives
-                memo.clear()
+            elif kind == _OP_CALL:
+                # Not INST: it calls its own import, never one already on the
+                # stack, so settling here would discard arguments still to come.
+                used = stack.step(effect)
+                if opcode.name != "NEWOBJ_EX":
+                    settle_dual()
+                judge_call(used)
 
-            # Not INST: it calls its own import, never one already on the
-            # stack, so settling here would discard arguments still to come.
-            elif opcode.name in ("REDUCE", "NEWOBJ", "OBJ"):
-                settle_dual()
-
-            elif opcode.name == "STOP":
+            elif kind == _OP_STOP:
                 settle_dual()
                 # `pos` is an absolute offset into the buffer.
                 return pos + 1
+
+            elif kind != _OP_NOTHING:
+                stack.step(effect)
     except Exception:
         # Malformed downstream; keep whatever was found before the break.
         settle_dual()
@@ -514,45 +704,66 @@ def _alternation(values) -> bytes:
 
 
 def _sink_modules() -> Set[str]:
-    return set(DANGEROUS_GLOBALS) | set(DANGEROUS_MODULE_FAMILIES)
+    """Modules a sink can be reached through, by either of their names."""
+    modules = set(DANGEROUS_GLOBALS) | set(DANGEROUS_MODULE_FAMILIES)
+    return modules.union(
+        (old for old, new in _compat_pickle.IMPORT_MAPPING.items()
+         if not modules.isdisjoint(_module_roots(new))),
+        (module for (module, _), new in _compat_pickle.NAME_MAPPING.items()
+         if is_dangerous_global(*new)),
+    )
 
 
 def _sink_names() -> Set[str]:
-    return EXECUTION_ATTRIBUTE_NAMES.union(*DANGEROUS_GLOBALS.values())
+    return EXECUTION_ATTRIBUTE_NAMES.union(
+        *DANGEROUS_GLOBALS.values(),
+        (name for (_, name), new in _compat_pickle.NAME_MAPPING.items()
+         if is_dangerous_global(*new)),
+    )
 
+
+# A sink module, or a submodule of one.
+_SINK_MODULE = rb"(?:" + _alternation(_sink_modules()) + rb")(?:\.[A-Za-z0-9_.]{0,255}+)?"
 
 # `c` (GLOBAL) or `i` (INST) + "module\nname\n". The body is a lookahead so that
 # a match starting one byte early cannot consume the real opcode.
 _NAMED_IMPORT = re.compile(
-    rb"[ci](?=((?:" + _alternation(_sink_modules())
-    + rb")(?:\.[A-Za-z0-9_.]{0,255}+)?)\n("
-    + _alternation(_sink_names()) + rb")\n)"
+    rb"[ci](?=(" + _SINK_MODULE + rb")\n(" + _alternation(_sink_names()) + rb")\n)"
 )
 
 
-# The three unicode pushes a STACK_GLOBAL operand can be spelled with, with the
-# declared length captured: SHORT_BINUNICODE, BINUNICODE, BINUNICODE8.
-_PUSH_HEADER = rb"(?:\x8c(.)|X(..)\x00\x00|\x8d(..)\x00{6})"
-
-# Where a push of a sink module, or of one of its submodules, could begin.
-_MODULE_PUSH = re.compile(
-    rb"(?=" + _PUSH_HEADER + rb"(?:" + _alternation(_sink_modules()) + rb"))",
-    re.DOTALL,
-)
-
-# A `MEMOIZE` (and, at lower protocols, a `BINPUT`) sits between a string and
-# whatever consumes it, so the operands of a `STACK_GLOBAL` are rarely flush
-# against it. Real bytes look like:
+# A `MEMOIZE` (and, at lower protocols, a `BINPUT`, `LONG_BINPUT` or `PUT`) sits
+# between a string and whatever consumes it, so the operands of a `STACK_GLOBAL`
+# are rarely flush against it. Real bytes look like:
 #
 #     \x8c\x05posix  \x94  \x8c\x06system  \x94  \x93
 #
-# A couple of bytes of slack are allowed for that. The declared lengths still
-# decide: each string has to end exactly where its push says it does.
-_SALVAGE_SLACK = 3
+# A few bytes of slack are allowed for that. The declared lengths still decide:
+# each string has to end exactly where its push says it does.
+_SALVAGE_SLACK = 5
 
-_NAME_PUSH_THEN_STACK_GLOBAL = re.compile(
-    _PUSH_HEADER + rb"(" + _alternation(_sink_names()) + rb")"
-    + rb"(?=.{0,%d}\x93)" % _SALVAGE_SLACK,
+# A quick look for the push of a sink name within the slack. It only compares a
+# prefix, so `_string_push_at` still has to read the name itself.
+_NAME_PUSH = (
+    rb".{0,%d}?(?:[\x8cU].|[XT].\x00{3}|\x8d.\x00{7}|V|S['\"])(?:" % _SALVAGE_SLACK
+    + _alternation(_sink_names()) + rb")"
+)
+_NAME_PUSH_NEARBY = re.compile(_NAME_PUSH, re.DOTALL)
+
+# Where a push of a sink module could begin, in any of the spellings a
+# STACK_GLOBAL operand can have: SHORT_BINUNICODE, SHORT_BINSTRING, BINUNICODE,
+# BINSTRING, BINUNICODE8, UNICODE and STRING. The last two end at a newline
+# instead of declaring a length.
+#
+# It starts with a plain set of bytes, which the regex engine can skip to. As a
+# bare lookahead it would be tried at every position, which costs twice as much.
+_MODULE_PUSH = re.compile(
+    rb"[\x8cUXTVS\x8d](?:(?:(?<=[\x8cU])(?=.(?:MODULE))|(?<=[XT])(?=..\x00\x00(?:MODULE))"
+    rb"|(?<=\x8d)(?=..\x00{6}(?:MODULE)))"
+    rb"|(?:(?<=V)(?=SUBMODULE\nNAME)|(?<=S)(?=(['\"])SUBMODULE\1\nNAME)))"
+    .replace(b"SUBMODULE", _SINK_MODULE)
+    .replace(b"MODULE", _alternation(_sink_modules()))
+    .replace(b"NAME", _NAME_PUSH),
     re.DOTALL,
 )
 
@@ -564,29 +775,56 @@ _SALVAGE_MAX_MODULE = 320
 _SALVAGE_MAX_FINDINGS = 50
 
 
-def _declared_length(match) -> int:
-    """The length a `_PUSH_HEADER` match declares."""
-    raw = match.group(1) or match.group(2) or match.group(3)
-    return int.from_bytes(raw, "little")
+def _string_push_at(data: bytes, at: int) -> Tuple[bytes, int] | None:
+    """The string pushed by the opcode at ``at``, and where that opcode ends."""
+    opcode = data[at:at + 1]
+    if opcode in (b"V", b"S"):
+        end = data.find(b"\n", at + 1, at + 4 + _SALVAGE_MAX_MODULE)
+        if end < 0:
+            return None
+        text = data[at + 1:end]
+        if opcode == b"S":
+            if len(text) < 2 or text[:1] not in (b"'", b'"') or text[:1] != text[-1:]:
+                return None
+            text = text[1:-1]
+        return text, end + 1
 
-
-def _stack_global_at(data: bytes, match) -> Tuple[str, str] | None:
-    """Resolve the STACK_GLOBAL whose module push begins at ``match``, if any."""
-    size = _declared_length(match)
-    if size > _SALVAGE_MAX_MODULE:
+    if opcode in (b"\x8c", b"U"):
+        width = 1
+    elif opcode in (b"X", b"T"):
+        width = 4
+    elif opcode == b"\x8d":
+        width = 8
+    else:
         return None
-    group = 1 if match.group(1) else 2 if match.group(2) else 3
-    begin = match.end(group) + {1: 0, 2: 2, 3: 6}[group]
-    end = begin + size
-    for at in range(end, end + _SALVAGE_SLACK + 1):
-        name = _NAME_PUSH_THEN_STACK_GLOBAL.match(data, at)
-        # The name's own length check: `X` pushing `run` must declare 3.
-        if name is None or _declared_length(name) != len(name.group(4)):
+    begin = at + 1 + width
+    size = int.from_bytes(data[at + 1:begin], "little")
+    if size > _SALVAGE_MAX_MODULE or begin + size > len(data):
+        return None
+    return data[begin:begin + size], begin + size
+
+
+def _stack_global_at(data: bytes, at: int) -> Tuple[str, str] | None:
+    """Resolve the STACK_GLOBAL whose module push begins at ``at``, if any."""
+    pushed = _string_push_at(data, at)
+    if pushed is None:
+        return None
+    raw_module, end = pushed
+    if _NAME_PUSH_NEARBY.match(data, end) is None:
+        return None
+    for name_at in range(end, end + _SALVAGE_SLACK + 1):
+        pushed = _string_push_at(data, name_at)
+        if pushed is None:
+            continue
+        raw_name, after = pushed
+        if data.find(b"\x93", after, after + _SALVAGE_SLACK + 1) < 0:
             continue
         try:
-            return data[begin:end].decode("utf-8"), name.group(4).decode("ascii")
+            module, name = raw_module.decode("utf-8"), raw_name.decode("utf-8")
         except UnicodeDecodeError:
-            return None
+            continue
+        if _imports_a_sink(module, name, _UNKNOWN_PROTOCOL):
+            return module, name
     return None
 
 
@@ -595,13 +833,15 @@ def salvage_globals(data: bytes, start: int = 0) -> List[Tuple[str, str]]:
 
     Used on the region a structural walk could not cross. All three spellings
     are handled: `GLOBAL` and `INST` with their newline-delimited pair, and
-    `STACK_GLOBAL` preceded by two unicode pushes. Duplicates are kept out, so a
+    `STACK_GLOBAL` preceded by two string pushes. Duplicates are kept out, so a
     repeating pattern in array data cannot flood the result.
+
+    The protocol is out of reach here, so Python 2 names always count.
     """
     found: Dict[Tuple[str, str], None] = {}
 
     def add(module: str, name: str) -> bool:
-        if is_dangerous_global(module, name):
+        if _imports_a_sink(module, name, _UNKNOWN_PROTOCOL):
             found[(module, name)] = None
         return len(found) >= _SALVAGE_MAX_FINDINGS
 
@@ -610,7 +850,7 @@ def salvage_globals(data: bytes, start: int = 0) -> List[Tuple[str, str]]:
             return list(found)
 
     for match in _MODULE_PUSH.finditer(data, start):
-        pair = _stack_global_at(data, match)
+        pair = _stack_global_at(data, match.start())
         if pair and add(*pair):
             break
 
@@ -634,7 +874,7 @@ def _judge_salvaged(pairs, strict_mode: bool, threats: List[str]) -> None:
     """
     already = set(threats)
     for module, name in pairs:
-        if not is_dangerous_global(module, name):
+        if not _imports_a_sink(module, name, _UNKNOWN_PROTOCOL):
             continue
         label = f"UNSAFE_IMPORT: {module}.{name}" if strict_mode else f"{module}.{name}"
         if label not in already:

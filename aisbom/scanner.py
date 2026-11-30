@@ -1675,8 +1675,17 @@ class DeepScanner:
                     )
                     if doubtful:
                         threats = scan_pickle_stream(blob, strict_mode=self.strict_mode)
-                        if wrapper["payload"] is None and looks_like_pickle_stream(blob):
-                            wrapper["compression"] = None
+                        # Opened and failed, as opposed to cut at the budget.
+                        damaged = wrapper["truncated"] and len(wrapper["payload"]) < budget
+                        if looks_like_pickle_stream(blob):
+                            if damaged:
+                                # A pickle by mistake for a codec. The fragment
+                                # that came out of it is still judged.
+                                threats = threats + scan_pickle_stream(
+                                    wrapper["payload"], strict_mode=self.strict_mode
+                                )
+                            if damaged or wrapper["payload"] is None:
+                                wrapper["compression"] = None
                     if wrapper["compression"]:
                         meta["framework"] = "Joblib"
                         details["container"] = wrapper["compression"]
@@ -1696,13 +1705,14 @@ class DeepScanner:
                             details["decompressed_bytes"] = len(wrapper["payload"])
                             if wrapper["truncated"]:
                                 # The decompressor stopped before the stream's
-                                # end marker: either it hit the output cap or
-                                # the compressed data was itself cut short.
+                                # end marker: it hit the output cap, or the
+                                # compressed data was cut short or damaged.
                                 details["decompression_truncated"] = True
                                 unexamined = True
                     else:
                         details["container"] = "bare"
-                        threats = scan_pickle_stream(blob, strict_mode=self.strict_mode)
+                        if not doubtful:
+                            threats = scan_pickle_stream(blob, strict_mode=self.strict_mode)
                         carries_pickle = looks_like_pickle_stream(blob) or bool(threats)
                         self._apply_lint(meta, blob)
 

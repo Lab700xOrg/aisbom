@@ -24,7 +24,7 @@ import bz2
 import lzma
 import re
 import zlib
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, List, Tuple
 
 # Fallback ceiling on any single decompressed payload: a compression bomb must
 # cost the same as a large ordinary file, not more. The decompressors below are
@@ -108,44 +108,115 @@ def detect_compression(head: bytes) -> Tuple[str | None, bool]:
     return None, False
 
 
+# Step sizes for `decompress`: how much input is fed and output taken per call.
+_FEED_BYTES = 16 * 1024
+_TAKE_BYTES = 64 * 1024
+
+
+def _decompressor(label: str):
+    if label == _ZLIB:
+        return zlib.decompressobj()
+    if label == _GZIP:
+        # 16 + MAX_WBITS selects the gzip wrapper.
+        return zlib.decompressobj(16 + zlib.MAX_WBITS)
+    if label == _BZ2:
+        return bz2.BZ2Decompressor()
+    # FORMAT_AUTO reads both the `.xz` container and the older standalone
+    # `.lzma` framing joblib still emits.
+    return lzma.LZMADecompressor(format=lzma.FORMAT_AUTO)
+
+
+class _Feed:
+    """Runs a decompressor over ``data`` one bounded call at a time."""
+
+    def __init__(self, label: str, data: bytes):
+        self.engine = _decompressor(label)
+        self.data = data
+        self.at = 0
+        self.filled = False  # did the last call fill its output allowance?
+
+    def call(self, feed: int, take: int) -> bytes | None:
+        """One call; None once there is nothing left to decompress."""
+        engine = self.engine
+        if engine.eof:
+            return None
+        chunk = getattr(engine, "unconsumed_tail", b"")
+        # Feed only when the engine has used what it was given and holds no
+        # output back. bz2 and lzma say so; zlib shows it by its short output.
+        if not chunk and getattr(engine, "needs_input", not self.filled):
+            chunk = self.data[self.at:self.at + feed]
+            if not chunk:
+                return None
+            self.at += len(chunk)
+        out = engine.decompress(chunk[:feed], take)
+        if len(chunk) > feed:
+            # Only zlib gets here: hand back the part of its tail not offered.
+            self.at -= len(chunk) - feed
+        self.filled = len(out) == take
+        return out
+
+
 def decompress(data: bytes, label: str, limit: int = DECOMPRESS_MAX_BYTES) -> Tuple[bytes | None, bool]:
     """Inflate ``data`` with the named codec; return ``(payload, complete)``.
 
     ``complete`` is False when the decompressor stopped before the end of the
-    stream — because it hit ``limit``, or because the compressed data itself was
-    cut short. That distinction has to reach the caller. A payload placed after
-    a large compressible value would otherwise sit in the part we never expanded
-    while the prefix scanned clean, and a cap nobody reports is somewhere to hide
-    a payload rather than a safety measure.
+    stream — because it hit ``limit``, because the compressed data itself was
+    cut short, or because it failed. That distinction has to reach the caller. A
+    payload placed after a large compressible value would otherwise sit in the
+    part we never expanded while the prefix scanned clean, and a cap nobody
+    reports is somewhere to hide a payload rather than a safety measure.
 
-    Returns whatever was recovered before an error when a stream is corrupt — a
-    damaged tail must not discard the front, the same reasoning that makes a
-    broken zip member worth reading anyway. ``(None, False)`` means nothing at
-    all could be read.
+    Returns whatever was recovered before an error. A loader reads the stream as
+    it inflates, so it can act on the front of it before a bad checksum at the
+    end is noticed. ``(None, False)`` means nothing at all could be read.
     """
-    if not data:
+    if not data or limit <= 0 or label not in SUPPORTED_COMPRESSION:
         return None, False
-    try:
-        if label == _ZLIB:
-            engine = zlib.decompressobj()
-        elif label == _GZIP:
-            # 16 + MAX_WBITS selects the gzip wrapper.
-            engine = zlib.decompressobj(16 + zlib.MAX_WBITS)
-        elif label == _BZ2:
-            engine = bz2.BZ2Decompressor()
-        elif label in (_LZMA, _XZ):
-            # FORMAT_AUTO reads both the `.xz` container and the older
-            # standalone `.lzma` framing joblib still emits.
-            engine = lzma.LZMADecompressor(format=lzma.FORMAT_AUTO)
-        else:
-            return None, False
 
-        out = engine.decompress(data, limit)
-        # Every one of these decompressors exposes `eof`, which is True only
-        # once the stream's own end marker has been consumed.
-        return (out or None), bool(getattr(engine, "eof", False))
+    # One byte past the limit is asked for, which tells a stream that ends
+    # exactly there from one that goes on.
+    cap = limit + 1
+    out = bytearray()
+    calls: List[int] = []  # output allowance of each call that succeeded
+    feed = _Feed(label, data)
+    failed = False
+    try:
+        while len(out) < cap:
+            take = min(_TAKE_BYTES, cap - len(out))
+            piece = feed.call(_FEED_BYTES, take)
+            if piece is None:
+                break
+            calls.append(take)
+            out += piece
     except Exception:
-        return None, False
+        # The call that fails takes its output with it, so get back to just
+        # before it and go on a byte at a time.
+        failed = True
+        out += _before_failure(label, data, calls, cap - len(out))
+
+    complete = not failed and feed.engine.eof and len(out) <= limit
+    return bytes(out[:limit]) or None, complete
+
+
+def _before_failure(label: str, data: bytes, calls: List[int], room: int) -> bytes:
+    """What the decompressor yields between ``calls`` and its failure.
+
+    At most the last byte is missing: bz2 and lzma can check a block in the call
+    that yields it. No import fits in one byte, and a pickle's last is STOP.
+    """
+    feed = _Feed(label, data)
+    out = bytearray()
+    try:
+        for take in calls:
+            feed.call(_FEED_BYTES, take)
+        while len(out) < room:
+            piece = feed.call(1, 1)
+            if piece is None:
+                break
+            out += piece
+    except Exception:
+        pass
+    return bytes(out)
 
 
 def unwrap_zfile(data: bytes, limit: int = DECOMPRESS_MAX_BYTES) -> Tuple[bytes | None, bool]:

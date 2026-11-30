@@ -290,7 +290,12 @@ _SPELLED_IMPORT = re.compile(
 
 # STACK_GLOBAL fed by two string literals, with room for memo opcodes between.
 # The lengths are not checked: a near miss only keeps the stricter rating.
-_STRING_PUSH = rb"(?:[\x8cU].|[XT].\x00\x00\x00)[A-Za-z_][A-Za-z0-9_.]{1,255}.{0,6}?"
+# STRING and UNICODE end at a newline and may spell any character as an escape.
+_STRING_PUSH = (
+    rb"(?:(?:[\x8cU].|[XT].\x00\x00\x00|\x8d.\x00{7})[A-Za-z_][A-Za-z0-9_.]{1,255}"
+    rb"|V[A-Za-z_\\][A-Za-z0-9_.\\{}]{1,255}+\n"
+    rb"|S['\"][A-Za-z_\\][A-Za-z0-9_.\\{}]{1,255}+['\"]\n).{0,6}?"
+)
 _SPELLED_STACK_GLOBAL = re.compile(_STRING_PUSH + _STRING_PUSH + rb"\x93", re.DOTALL)
 
 
