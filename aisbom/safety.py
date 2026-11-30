@@ -1022,11 +1022,54 @@ _JINJA_BLOCK_POINT = re.compile(r"%\}|\}\}|['\"(){}\[\]\\`$?@&^#]")
 _JINJA_CLOSERS = {"(": ")", "[": "]", "{": "}"}
 
 
-def _read_jinja_block(template: str, start: int) -> Optional[Tuple[str, int]]:
+# Stands in for the n-th string literal in extracted code. Private-use
+# characters, removed from the template first, so no template can forge one.
+_JINJA_LITERAL_MARK = "\ue000{}\ue001"
+_JINJA_LITERAL_REF = re.compile("\ue000(\\d+)\ue001")
+
+# Literals that Jinja joins into one string: adjacent, or with `~` or `+`.
+_JINJA_JOINED = r"\ue000\d+\ue001(?:[\s()~+]*\ue000\d+\ue001)*"
+_JINJA_JOINED_LITERALS = re.compile(_JINJA_JOINED)
+
+# A string subscript, and whether its result is called.
+_JINJA_SUBSCRIPT = re.compile(r"\[[\s(]*(" + _JINJA_JOINED + r")[\s)]*\](?:[\s)]*(\())?")
+
+_JINJA_WHITESPACE = re.compile(r"\s+")
+_JINJA_WORD_END = re.compile(r"\w$")
+_JINJA_TAG_NAME_END = re.compile(r"\{%[-+]?\s*\w+$")
+_JINJA_AFTER_OPERAND = re.compile(
+    r"((?<!\w)\w+|[)\]}\ue001])\s*(?<![\w.])(?:not\s+in|in|and|or|if|else)$"
+)
+# A word after one of these is a test or a tag name, not an operand.
+_JINJA_NOT_OPERAND = re.compile(
+    r"(?:(?<!\w)is(?:\s+not)?\s*(?:\w+\s*\.\s*)*|\{%[-+]?\s*)$"
+)
+_JINJA_DOTTED_END = re.compile(r"(?:(?<!\w)\w+\s*\.\s*)+$")
+_JINJA_KEYWORDS = frozenset({"in", "is", "and", "or", "if", "else", "not"})
+
+# Names with no plausible use as a data key, reported without a call.
+# `x['system']` is not one: templates look roles up that way.
+_JINJA_SUBSCRIPT_NAMES = ("popen", "Popen", "check_output", "subprocess", "importlib")
+
+# `attr` applied without a pipe in front of it.
+_JINJA_FILTER_BLOCK_ATTR = re.compile(r"\{%[-+]?\s*filter\s+attr\b")
+_JINJA_MAP_FILTER = re.compile(r"\|\s*map\s*\([\s(]*(" + _JINJA_JOINED + ")")
+
+# A call on something other than a name: `x[y](...)` or `(x)(...)`. What it
+# reaches can't be read off the template. Ordinary templates call functions,
+# macros and methods by name, but a few pick a macro from a list, so this is
+# worth a look and not evidence of an attack.
+_JINJA_COMPUTED_CALL = re.compile(r"[\])]\s*\(")
+
+
+def _read_jinja_block(
+    template: str, start: int, literals: List[str]
+) -> Optional[Tuple[str, int]]:
     """Read the ``{{ }}`` or ``{% %}`` block opening at ``start``.
 
-    Returns the block's code with string literals blanked, and the position
-    just past it. Returns ``None`` if the block is malformed or never closes.
+    Returns the block's code and the position just past it, or ``None`` if the
+    block is malformed or never closes. String literals are moved to
+    ``literals``, each leaving a numbered mark behind.
 
     As in Jinja, an end delimiter only counts outside strings and brackets, so
     neither ``{{ '}}' ~ f() }}`` nor ``{{ {'a': {}} }}`` ends early.
@@ -1059,7 +1102,8 @@ def _read_jinja_block(template: str, start: int) -> Optional[Tuple[str, int]]:
             literal = _JINJA_STRING_LITERAL.match(template, match.start())
             if literal is None:
                 return None
-            parts.append(" ")
+            parts.append(_JINJA_LITERAL_MARK.format(len(literals)))
+            literals.append(literal.group()[1:-1])
             pos = literal.end()
             continue
         if point in _JINJA_CLOSERS:
@@ -1069,11 +1113,11 @@ def _read_jinja_block(template: str, start: int) -> Optional[Tuple[str, int]]:
         parts.append(point)
 
 
-def _jinja_code(template: str) -> str:
-    """Return only the parts of a template that can execute.
+def _jinja_code(template: str) -> Tuple[str, List[str]]:
+    """Return the parts of a template that can execute, and their string literals.
 
     Output text, comments and ``raw`` sections are dropped, and string literals
-    inside blocks are blanked. These have to be told apart in one pass: a quote
+    inside blocks are replaced by numbered marks. These have to be told apart in one pass: a quote
     in output text opens no string, and a ``{#`` inside a string opens no
     comment. Removing them one kind at a time lets a template hide a call.
 
@@ -1085,12 +1129,14 @@ def _jinja_code(template: str) -> str:
     string literals, and in output text too: ``{% set c %}__class__{% endset %}``
     captures that text, and ``{{ ''[c] }}`` then uses it as an attribute name.
     """
+    template = template.replace("\ue000", " ").replace("\ue001", " ")
     parts: List[str] = []
+    literals: List[str] = []
     pos = 0
     while True:
         opener = _JINJA_OPENER.search(template, pos)
         if opener is None:
-            return " ".join(parts)
+            return " ".join(parts), literals
         start = opener.start()
 
         if opener.group() == "{#":
@@ -1104,14 +1150,56 @@ def _jinja_code(template: str) -> str:
                 pos = close.end()
                 continue
         else:
-            block = _read_jinja_block(template, start)
+            block = _read_jinja_block(template, start, literals)
             if block:
                 code, pos = block
                 parts.append(code)
                 continue
 
         parts.append(template[start:])
-        return " ".join(parts)
+        return " ".join(parts), literals
+
+
+def _opens_jinja_list(code: str, start: int) -> bool:
+    """True if the ``[`` at ``start`` plainly opens a list, not a lookup.
+
+    It does after punctuation, after a tag's name, and after a keyword that
+    follows a plain operand. Jinja lets a template name a variable ``in`` or
+    ``else``, so a keyword anywhere else is taken as one, and anything unclear
+    is taken as a lookup.
+    """
+    before = code[max(0, start - 128):start].rstrip()
+    if not before:
+        return False
+    if before[-1] not in ")]}\ue001" and not _JINJA_WORD_END.search(before):
+        return True
+    if _JINJA_TAG_NAME_END.search(before):
+        return True
+    keyword = _JINJA_AFTER_OPERAND.search(before)
+    if not keyword:
+        return False
+    # `x is y if[...]` passes the lookup to the test `y`.
+    operand = keyword.group(1)
+    head = _JINJA_DOTTED_END.sub("", before[:keyword.start()])
+    if start > 128 and len(head) < 16:
+        return False  # Too long to see what comes before the operand.
+    return operand not in _JINJA_KEYWORDS and not _JINJA_NOT_OPERAND.search(
+        before[:keyword.start()]
+    )
+
+
+def _jinja_string(marks: str, literals: List[str]) -> str:
+    """The value Jinja gives a run of joined literals, escapes decoded."""
+    values = []
+    for index in _JINJA_LITERAL_REF.findall(marks):
+        text = literals[int(index)]
+        if "\\" in text:
+            try:
+                text = text.encode("ascii", "backslashreplace").decode("unicode-escape")
+            except UnicodeDecodeError:
+                pass  # Jinja rejects the template.
+        values.append(text)
+    return "".join(values)
 
 
 _JINJA_ESCAPE_PATTERNS = tuple((t, _word_pattern(t)) for t in _JINJA_ESCAPE_TOKENS)
@@ -1135,6 +1223,7 @@ def scan_jinja_template(template: str) -> List[str]:
     * ``JINJA_CONTEXT_LEAK: <token>`` — reaches for an environment-provided
       object that exposes application context
     * ``JINJA_TEMPLATE_INCLUSION: <tag>`` — pulls in another template
+    * ``JINJA_COMPUTED_CALL`` — calls a value rather than a named function
     """
     if not isinstance(template, str) or not template:
         return []
@@ -1152,21 +1241,45 @@ def scan_jinja_template(template: str) -> List[str]:
             f"analyzed first {JINJA_TEMPLATE_MAX_CHARS}"
         )
 
+    code, literals = _jinja_code(subject)
+
+    # Joining and escapes can spell a name that appears nowhere in the text.
+    strings = "\n".join(
+        _jinja_string(run, literals) for run in _JINJA_JOINED_LITERALS.findall(code)
+    )
+
     # Escape tokens and the attr filter are searched in the whole text: string
     # literals and output text can both carry an attribute name.
     for token, pattern in _JINJA_ESCAPE_PATTERNS:
-        if pattern.search(subject):
+        if pattern.search(subject) or pattern.search(strings):
             threats.append(f"JINJA_SANDBOX_ESCAPE: {token}")
 
-    if _JINJA_ATTR_FILTER.search(subject):
+    if (
+        _JINJA_ATTR_FILTER.search(subject)
+        or _JINJA_FILTER_BLOCK_ATTR.search(code)
+        or any(
+            _jinja_string(run, literals) == "attr"
+            for run in _JINJA_MAP_FILTER.findall(code)
+        )
+    ):
         threats.append("JINJA_ATTR_FILTER")
+
+    # `x['system'](...)` is the same call as `x.system(...)`.
+    subscripts = set()
+    # Whitespace is collapsed so that padding can't push context out of view.
+    compact = _JINJA_WHITESPACE.sub(" ", code)
+    for match in _JINJA_SUBSCRIPT.finditer(compact):
+        run, called = match.groups()
+        name = _jinja_string(run, literals)
+        if called or (
+            name in _JINJA_SUBSCRIPT_NAMES and not _opens_jinja_list(compact, match.start())
+        ):
+            subscripts.add(name)
 
     # Call and context checks run against code only, so that neither prose about
     # a "system." nor comparing a role to 'system' is read as calling it.
-    code = _jinja_code(subject)
-
     for token, pattern in _JINJA_CALL_PATTERNS:
-        if pattern.search(code):
+        if pattern.search(code) or token in subscripts:
             threats.append(f"JINJA_DANGEROUS_CALL: {token}")
 
     for token, pattern in _JINJA_LEAK_PATTERNS:
@@ -1178,6 +1291,9 @@ def scan_jinja_template(template: str) -> List[str]:
         if tag not in threats:
             threats.append(tag)
 
+    if _JINJA_COMPUTED_CALL.search(code):
+        threats.append("JINJA_COMPUTED_CALL")
+
     return threats
 
 
@@ -1188,7 +1304,8 @@ def jinja_threats_are_critical(threats: List[str]) -> bool:
     leaks are treated as CRITICAL: a chat template is rendered on every
     inference request, so "the template runs" is not an extra precondition, it
     is what using the model means. Template inclusion alone stays below that
-    line — it needs a target template to exist before it does anything.
+    line — it needs a target template to exist before it does anything. So does
+    a computed call, which a few ordinary templates make.
     """
     return any(
         _threat_kind(t).startswith(
@@ -1210,6 +1327,11 @@ def _threat_kind(threat: str) -> str:
         _, _, rest = threat.partition("] ")
         return rest or threat
     return threat
+
+
+def jinja_threats_are_undetermined(threats: List[str]) -> bool:
+    """True if the only finding is a call whose target can't be read."""
+    return bool(threats) and all(_threat_kind(t) == "JINJA_COMPUTED_CALL" for t in threats)
 
 
 def jinja_analysis_is_incomplete(threats: List[str]) -> bool:

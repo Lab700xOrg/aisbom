@@ -92,6 +92,7 @@ from typing import Any, Dict, List, Optional, Sequence
 
 from .modelcard import bom_ref_for
 from .properties import _FRAMEWORK_TO_FORMAT, _PICKLE_BEARING_FORMATS
+from .safety import jinja_threats_are_undetermined
 from .spdx_gen import _sha256_or_none, _tool_version
 
 # The released OpenVEX context IRI. The spec pins the document's `@context`, so
@@ -570,6 +571,13 @@ def _classify(cls: FindingClass, sig: Dict[str, Any]) -> Optional[tuple]:
         )
 
     if cls.id == "AISBOM-GGUF-TEMPLATE-INJECTION":
+        if jinja_threats_are_undetermined(sig["gguf_template_threats"]):
+            return (
+                STATUS_UNDER_INVESTIGATION,
+                "The embedded Jinja chat template calls a value rather than a "
+                "named function, so what it calls can't be read from the "
+                "template.",
+            )
         if sig["gguf_template_threats"]:
             return (
                 STATUS_AFFECTED,
