@@ -22,6 +22,8 @@
 
 - **Text in a chat template can no longer hide a call.** Two apostrophes in ordinary text, a `{#` inside a string, or a quote inside `{% raw %}` made the scanner skip the code between them, so a call to `os.system` could be missed and the file rated LOW. A template whose blocks don't close is now read to the end with nothing skipped. Inclusion tags written `{%+` are reported, and a template of repeated `{#` no longer slows the scan. Models that passed before can now be CRITICAL.
 
+- **A `requirements.txt` line that can't be read is now reported.** A line such as `foo==` was left out of the SBOM with no message. `scan`, `score` and `comply` now print a warning on stderr with the file and line number. Exit codes and the written files are unchanged.
+
 ## 1.8.1 — 2026-11-29
 
 > **If you use the GitHub Action, update to this release.** A crafted license in a model file could turn a CRITICAL finding into "No CRITICAL or HIGH risks found" in the Action's PR comment. Workflows on `@v1` get the fix automatically. Workflows pinned to a tag or commit need to move to `v1.8.1`. The scanner and its output are the same as in 1.8.0.

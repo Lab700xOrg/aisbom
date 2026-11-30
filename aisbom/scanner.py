@@ -8,7 +8,7 @@ import struct
 import hashlib
 from typing import List, Dict, Any, Optional
 from pathlib import Path, PurePath, PurePosixPath
-from pip_requirements_parser import RequirementsFile
+from pip_requirements_parser import IncorrectRequirementLine, RequirementsFile
 from aisbom import pickle_containers as pc
 from aisbom import protobuf_reader as pb
 from aisbom.safety import (
@@ -378,6 +378,9 @@ class DeepScanner:
         self.artifacts = []
         self.dependencies = []
         self.errors = []
+        # Lines of a requirements.txt the parser rejected, by file. Kept apart
+        # from `errors` because those make the CLI exit 1.
+        self.unparsed_requirements = []
         # HF model-card metadata for an `hf://` target. Stays None for
         # every other target shape, which is what guarantees a local scan makes
         # no network call.
@@ -523,6 +526,7 @@ class DeepScanner:
             "artifacts": self.artifacts,
             "dependencies": self.dependencies,
             "errors": self.errors,
+            "unparsed_requirements": self.unparsed_requirements,
             "hf_model_card": self.hf_model_card,
             "artifact_paths": [self._local_paths.get(i) for i in range(len(self.artifacts))],
         }
@@ -2903,6 +2907,18 @@ class DeepScanner:
     def _parse_requirements(self, path: Path):
         try:
             req_file = RequirementsFile.from_file(path)
+            # A rejected line contributes no dependency. Only its number is
+            # kept: the text, and the parser's message quoting it, is untrusted
+            # and can hold a URL's credentials. An IncorrectRequirementLine is
+            # a remark on an option line that was read, so nothing is missing.
+            rejected = [
+                line.line_number for line in req_file.invalid_lines
+                if not isinstance(line, IncorrectRequirementLine)
+            ]
+            if rejected:
+                self.unparsed_requirements.append(
+                    {"file": str(path), "lines": rejected}
+                )
             for req in req_file.requirements:
                 if req.name:
                     specs = list(req.specifier) if req.specifier else []
