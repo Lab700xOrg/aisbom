@@ -126,11 +126,22 @@ def test_count_starts_again_for_each_file(tmp_path, monkeypatch):
     assert sorted(d["name"] for d in results["dependencies"]) == ["a", "b"]
 
 
-def test_many_short_lines(tmp_path):
-    results = _scan(tmp_path, "a\n" * 500_000)
+def test_lines_past_the_count_do_not_reach_the_parser(tmp_path, monkeypatch):
+    """Counted and not timed, so a slow machine doesn't decide the result."""
+    calls = []
+    original = prp.get_line_parser
 
-    assert len(results["dependencies"]) == limits.MAX_LINES
-    assert len(_rejected(results)) == 500_000 - limits.MAX_LINES
+    def counting():
+        parse_line = original()
+        return lambda line: calls.append(line) or parse_line(line)
+
+    monkeypatch.setattr(prp, "get_line_parser", counting)
+    monkeypatch.setattr(limits, "MAX_LINES", 100)
+    results = _scan(tmp_path, "a\n" * 5000)
+
+    assert len(calls) == 100
+    assert len(results["dependencies"]) == 100
+    assert len(_rejected(results)) == 4900
 
 
 def test_file_over_the_size_limit_is_an_error(tmp_path, monkeypatch):
