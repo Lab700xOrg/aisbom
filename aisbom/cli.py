@@ -86,15 +86,19 @@ _MAX_UNPARSED_SHOWN = 10
 
 
 def _warn_unparsed_requirements(results: dict) -> None:
-    """Name the requirements.txt lines that could not be read, on stderr.
+    """Name the requirements.txt lines that gave no dependency, on stderr.
 
     A warning and not an error: the exit code stays the same.
     """
-    entries = results.get("unparsed_requirements") or []
+    _warn_requirement_lines(results.get("unparsed_requirements"), "could not be read")
+    _warn_requirement_lines(results.get("unnamed_requirements"), "name no package")
+
+
+def _warn_requirement_lines(entries, problem: str) -> None:
     if not entries:
         return
     err_console.print(
-        "[yellow]⚠ Some requirements.txt lines could not be read, so they are "
+        f"[yellow]⚠ Some requirements.txt lines {problem}, so they are "
         "missing from the dependency list:[/yellow]"
     )
     for entry in entries[:_MAX_UNPARSED_SHOWN]:

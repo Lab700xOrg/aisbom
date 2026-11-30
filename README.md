@@ -155,6 +155,10 @@ The cases are a git-LFS pointer stub (the usual one — a clone without `git lfs
 
 A `requirements.txt` line the parser rejects, such as `foo==`, adds no dependency to the SBOM. `scan`, `score` and `comply` name the file and line number in a warning on stderr. The exit code does not change. The line's text is not printed, because it can hold a URL's credentials.
 
+A line that names no package, such as `./pkg` or `git+https://github.com/a/b` without `#egg=`, is reported the same way. `-e .` and `.[extras]` are not, because they install the project itself.
+
+So that a crafted file cannot stall a scan, these are not read, and their line numbers are reported too: a line over 64 KB or 1,500 words once joined, a name, path or URL over 2,048 characters, a URL or path to a wheel with more than 10 dashes in its file name, and every requirement or option line after the first 20,000. A `requirements.txt` over 4 MB is not read at all and, like any unreadable file, exits `1`.
+
 ### Scan a Hugging Face model
 
 ```bash

@@ -8,8 +8,8 @@ import struct
 import hashlib
 from typing import List, Dict, Any, Optional
 from pathlib import Path, PurePath, PurePosixPath
-from pip_requirements_parser import IncorrectRequirementLine, RequirementsFile
-from aisbom import pickle_containers as pc
+from pip_requirements_parser import IncorrectRequirementLine
+from aisbom import pickle_containers as pc, requirements_limits
 from aisbom import protobuf_reader as pb
 from aisbom.safety import (
     PICKLE_SCAN_INCOMPLETE,
@@ -81,6 +81,13 @@ PICKLE_SNIFF_MAX_BYTES = PICKLE_VARIANT_MAX_SCAN_BYTES
 NPZ_MAX_MEMBERS = 512
 
 REQUIREMENTS_FILENAME = 'requirements.txt'
+
+# A whole line that installs the scanned project itself: `-e .`, `.[dev]`. It
+# names no package but is not a dependency either. A `-` in the marker doesn't
+# match, since a second option there names something else.
+_OWN_PROJECT_LINE = re.compile(
+    r"""(?:(?:-e|--editable)[ =]*)?(["']?)\./?(?:\[[^\]'"]*\])?\1\s*(?:;[^-]*)?"""
+)
 
 # Why a local scan target was unusable. A closed set, chosen at the call
 # site and never derived from the path, extension, or message: it rides into
@@ -381,6 +388,8 @@ class DeepScanner:
         # Lines of a requirements.txt the parser rejected, by file. Kept apart
         # from `errors` because those make the CLI exit 1.
         self.unparsed_requirements = []
+        # Lines that were read but name no package, so nothing can be listed.
+        self.unnamed_requirements = []
         # HF model-card metadata for an `hf://` target. Stays None for
         # every other target shape, which is what guarantees a local scan makes
         # no network call.
@@ -527,6 +536,7 @@ class DeepScanner:
             "dependencies": self.dependencies,
             "errors": self.errors,
             "unparsed_requirements": self.unparsed_requirements,
+            "unnamed_requirements": self.unnamed_requirements,
             "hf_model_card": self.hf_model_card,
             "artifact_paths": [self._local_paths.get(i) for i in range(len(self.artifacts))],
         }
@@ -2906,7 +2916,7 @@ class DeepScanner:
 
     def _parse_requirements(self, path: Path):
         try:
-            req_file = RequirementsFile.from_file(path)
+            req_file = requirements_limits.parse_file(path)
             # A rejected line contributes no dependency. Only its number is
             # kept: the text, and the parser's message quoting it, is untrusted
             # and can hold a URL's credentials. An IncorrectRequirementLine is
@@ -2918,6 +2928,14 @@ class DeepScanner:
             if rejected:
                 self.unparsed_requirements.append(
                     {"file": str(path), "lines": rejected}
+                )
+            unnamed = [
+                req.line_number for req in req_file.requirements
+                if not req.name and not _OWN_PROJECT_LINE.fullmatch(req.line)
+            ]
+            if unnamed:
+                self.unnamed_requirements.append(
+                    {"file": str(path), "lines": unnamed}
                 )
             for req in req_file.requirements:
                 if req.name:
