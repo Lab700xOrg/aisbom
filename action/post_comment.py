@@ -24,6 +24,7 @@ import json
 import os
 import re
 import sys
+import unicodedata
 import urllib.error
 import urllib.request
 from typing import Any
@@ -53,16 +54,15 @@ RISK_ICON = {
     "CLEAN": "🟢",
 }
 
-# Description-string parser. AIsbom emits CycloneDX descriptions as
+# Labels in the CycloneDX description, in the order the CLI writes them:
 #   "Risk: CRITICAL (Legacy Binary) | Framework: PyTorch | Legal: UNKNOWN | License: MIT"
-# Mirrors the parser pattern from aisbom-ops/scripts/audit_hf_top_50.py.
-DESCRIPTION_FIELDS_RE = re.compile(
-    r"Risk:\s*(?P<risk>[^|]+?)"
-    r"(?:\s*\|\s*Framework:\s*(?P<framework>[^|]+?))?"
-    r"(?:\s*\|\s*Legal:\s*(?P<legal>[^|]+?))?"
-    r"(?:\s*\|\s*License:\s*(?P<license>[^|]+?))?"
-    r"\s*$"
-)
+DESCRIPTION_LABELS = ("Framework", "Legal", "License")
+
+# A value made only of these can't start any Markdown, so it needs no quoting.
+PLAIN_CELL_RE = re.compile(r"[A-Za-z0-9 .,()+/:-]*")
+
+# Longest scanned value shown, so one file can't push the rest out of the comment.
+MAX_VALUE_CHARS = 300
 
 
 # ---------------------------------------------------------------------------
@@ -82,16 +82,16 @@ def collect_findings(sbom: dict) -> list[dict]:
         if c.get("type") != "machine-learning-model":
             continue
         desc = c.get("description", "") or ""
-        match = DESCRIPTION_FIELDS_RE.search(desc)
-        risk_raw = match.group("risk").strip() if match and match.group("risk") else "UNKNOWN"
+        fields = _split_description(desc)
+        risk_raw = fields.get("Risk") or "UNKNOWN"
         # Normalize "CRITICAL (Legacy Binary)" → severity=CRITICAL, issue=Legacy Binary.
         severity, issue = _split_risk_label(risk_raw)
         findings.append({
             "name": c.get("name", "?"),
             "severity": severity,
-            "framework": (match.group("framework").strip() if match and match.group("framework") else "?"),
-            "legal": (match.group("legal").strip() if match and match.group("legal") else "?"),
-            "license": (match.group("license").strip() if match and match.group("license") else "Unknown"),
+            "framework": fields.get("Framework") or "?",
+            "legal": fields.get("Legal") or "?",
+            "license": fields.get("License") or "Unknown",
             "issue": issue,
         })
     # Sort highest risk first so the table reads top-down.
@@ -99,10 +99,30 @@ def collect_findings(sbom: dict) -> list[dict]:
     return findings
 
 
+def _split_description(desc: str) -> dict[str, str]:
+    """Split the description into its labelled fields.
+
+    Reads left to right from the start, because only the leading risk level is
+    the scanner's own: the threat detail, legal status and license all carry
+    text from the scanned file, which may hold separators and labels too.
+    """
+    if not desc.startswith("Risk:"):
+        return {}
+    label, rest = "Risk", desc[len("Risk:"):]
+    fields = {}
+    for following in DESCRIPTION_LABELS:
+        value, found, after = rest.partition(f" | {following}:")
+        if found:
+            fields[label] = value.strip()
+            label, rest = following, after
+    fields[label] = rest.strip()
+    return fields
+
+
 def _split_risk_label(raw: str) -> tuple[str, str]:
     """`CRITICAL (Legacy Binary)` → (`CRITICAL`, `Legacy Binary`)."""
     raw = raw.strip()
-    m = re.match(r"([A-Z]+)\s*(?:\((.+)\))?", raw)
+    m = re.match(r"([A-Z]+)\s*(?:\((.+)\))?", raw, re.DOTALL)
     if not m:
         return ("UNKNOWN", raw)
     severity = m.group(1)
@@ -136,6 +156,37 @@ def parse_share_url(scan_log_text: str) -> str | None:
 # ---------------------------------------------------------------------------
 # Markdown rendering
 # ---------------------------------------------------------------------------
+
+def _code(value: Any) -> str:
+    """Show text from a scanned file as code, with no effect on the Markdown."""
+    text = str(value)
+    if len(text) > MAX_VALUE_CHARS:
+        text = text[:MAX_VALUE_CHARS] + "…"
+    # Control, format (bidi overrides), surrogate and line-separator characters
+    # can split the row or reorder what the reader sees.
+    text = "".join(
+        "\ufffd" if unicodedata.category(ch) in ("Cc", "Cf", "Cs", "Zl", "Zp") else ch
+        for ch in text
+    )
+    if text.strip() and not re.search(r"[`|\\]", text):
+        return f"`{text}`"
+    # These three can't be written in a table's code span. Entities can't open
+    # or close anything; the zero-width space stops "@" being read as a mention
+    # or an email address.
+    escaped = "".join(
+        f"&#{ord(ch)};" if ch.isascii() and not ch.isalnum() and ch != " " else ch
+        for ch in text
+    )
+    return f"<code>{escaped.replace('&#64;', '&#64;&#8203;')}</code>"
+
+
+def _cell(value: str) -> str:
+    """A table cell: bare when it can't be read as Markdown or a link."""
+    if (len(value) <= MAX_VALUE_CHARS and PLAIN_CELL_RE.fullmatch(value)
+            and "://" not in value and "www." not in value.lower()):
+        return value
+    return _code(value)
+
 
 def render_body(
     findings: list[dict],
@@ -178,7 +229,7 @@ def _render_clean(share_url: str | None, target_directory: str, total_components
         lines.append("")
     lines.append(
         f"<sub>📦 Generated by [AIsbom](https://aisbom.io/?ref=action) · "
-        f"scanned `{target_directory}` · {total_components} artifact(s) total</sub>"
+        f"scanned {_code(target_directory)} · {total_components} artifact(s) total</sub>"
     )
     return "\n".join(lines)
 
@@ -225,8 +276,8 @@ def _render_findings(
         icon = RISK_ICON.get(f["severity"], "⚪")
         issue = f["issue"] or f["legal"] or ""
         lines.append(
-            f"| {icon} {f['severity']} | `{f['name']}` | {f['framework']} | "
-            f"{f['license']} | {issue} |"
+            f"| {icon} {f['severity']} | {_code(f['name'])} | {_cell(f['framework'])} | "
+            f"{_cell(f['license'])} | {_cell(issue)} |"
         )
 
     hidden = len(findings) - len(visible)
@@ -239,7 +290,7 @@ def _render_findings(
         lines.append("")
     lines.append(
         f"<sub>📦 Generated by [AIsbom](https://aisbom.io/?ref=action) · "
-        f"scanned `{target_directory}` · {total_components} artifact(s) total</sub>"
+        f"scanned {_code(target_directory)} · {total_components} artifact(s) total</sub>"
     )
 
     body = "\n".join(lines)
