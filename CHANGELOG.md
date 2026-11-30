@@ -24,6 +24,10 @@
 
 - **A `requirements.txt` line that can't be read is now reported.** A line such as `foo==` was left out of the SBOM with no message. `scan`, `score` and `comply` now print a warning on stderr with the file and line number. Exit codes and the written files are unchanged.
 
+- **A `requirements.txt` line that names no package is now reported.** A line such as `./pkg` or `git+https://github.com/a/b` without `#egg=` was left out of the SBOM with no message. It now gets the same kind of warning. `-e .` and `.[extras]` stay silent because they install the project itself. Exit codes and the written files are unchanged.
+
+- **A crafted `requirements.txt` can no longer stall a scan.** A 338-byte wheel URL took 11 seconds to read, and a line of 20,000 spaces took 2. Lines, requirements and files over a size limit are now skipped and reported. The README lists the limits. A `requirements.txt` over 4 MB is reported as unreadable, which exits `1`.
+
 ## 1.8.1 — 2026-11-29
 
 > **If you use the GitHub Action, update to this release.** A crafted license in a model file could turn a CRITICAL finding into "No CRITICAL or HIGH risks found" in the Action's PR comment. Workflows on `@v1` get the fix automatically. Workflows pinned to a tag or commit need to move to `v1.8.1`. The scanner and its output are the same as in 1.8.0.
