@@ -306,6 +306,17 @@ PICKLE_MAX_STREAMS = 50_000
 PICKLE_SCAN_INCOMPLETE = "PICKLE_SCAN_INCOMPLETE"
 
 
+def _pushes_str(opcode_name: str) -> bool:
+    """True for an opcode that pushes a `str`.
+
+    The last three are the Python 2 spellings, which the unpickler decodes.
+    """
+    return opcode_name in (
+        "SHORT_BINUNICODE", "UNICODE", "BINUNICODE", "BINUNICODE8",
+        "STRING", "BINSTRING", "SHORT_BINSTRING",
+    )
+
+
 def _scan_single_stream(data: bytes, start: int, strict_mode: bool, threats: List[str],
                         stream=None):
     """Disassemble one pickle from ``start``; return the offset past its STOP.
@@ -344,6 +355,12 @@ def _scan_single_stream(data: bytes, start: int, strict_mode: bool, threats: Lis
     # A dual-use constructor is judged by the name it is given, so the decision
     # waits for the arguments between the global and its REDUCE.
     pending = {"ctor": None, "args": []}
+    # INST imports *and* calls, so its arguments precede it and waiting for a
+    # REDUCE would miss them. Any sink-shaped string earlier in the stream
+    # counts: between the memo, DUP and POP, which strings sit above the MARK is
+    # not something this walk can know, and ordinary picklers do not emit INST
+    # for these constructors.
+    earlier_sink_name = None
 
     def resolve(module, name):
         if not module or not name:
@@ -351,6 +368,9 @@ def _scan_single_stream(data: bytes, start: int, strict_mode: bool, threats: Lis
         if (module, name) in DUAL_USE_CONSTRUCTORS:
             # Defer: the argument decides. Recorded even in strict mode, where
             # the module is allowlisted and would otherwise pass unexamined.
+            # A constructor still waiting is judged on what it has so far, not
+            # forgotten because another one followed it.
+            settle_dual()
             pending["ctor"] = (module, name)
             pending["args"] = []
             return
@@ -372,6 +392,13 @@ def _scan_single_stream(data: bytes, start: int, strict_mode: bool, threats: Lis
 
     try:
         for opcode, arg, pos in pickletools.genops(stream):
+            if (
+                earlier_sink_name is None
+                and _pushes_str(opcode.name)
+                and dual_use_argument_is_dangerous(arg)
+            ):
+                earlier_sink_name = arg
+
             if opcode.name in ("SHORT_BINUNICODE", "UNICODE", "BINUNICODE",
                                "BINUNICODE8"):
                 memo.append(arg)
@@ -404,7 +431,7 @@ def _scan_single_stream(data: bytes, start: int, strict_mode: bool, threats: Lis
                 # MEMOIZE that follows must not record a stale one.
                 last_push = None
 
-            if opcode.name == "GLOBAL":
+            if opcode.name in ("GLOBAL", "INST"):
                 # Arg is "module\nname"
                 if isinstance(arg, str) and "\n" in arg:
                     module, name = arg.split("\n", 1)
@@ -413,7 +440,19 @@ def _scan_single_stream(data: bytes, start: int, strict_mode: bool, threats: Lis
                     module, name = arg.split(" ", 1)
                 else:
                     module, name = None, None
-                resolve(module, name)
+                if opcode.name == "INST" and (module, name) in DUAL_USE_CONSTRUCTORS:
+                    if earlier_sink_name is not None:
+                        label = f"{module}.{name}({earlier_sink_name!r})"
+                        threats.append(f"UNSAFE_IMPORT: {label}" if strict_mode else label)
+                elif not (strict_mode and opcode.name == "INST" and module == "mport"
+                           and " " in name):
+                    # (Excluded: `import x` lines, which spell INST in a `.pth`
+                    # path configuration. No real module is called `mport x`,
+                    # and an allowlist would flag every such file.)
+                    #
+                    # The unpickler imports before it looks for INST's MARK, so
+                    # this does not depend on one being there.
+                    resolve(module, name)
 
             elif opcode.name == "STACK_GLOBAL":
                 if len(memo) == 2:
@@ -427,7 +466,9 @@ def _scan_single_stream(data: bytes, start: int, strict_mode: bool, threats: Lis
                 # Clear memo after use to avoid false positives
                 memo.clear()
 
-            elif opcode.name in ("REDUCE", "NEWOBJ", "OBJ", "INST"):
+            # Not INST: it calls its own import, never one already on the
+            # stack, so settling here would discard arguments still to come.
+            elif opcode.name in ("REDUCE", "NEWOBJ", "OBJ"):
                 settle_dual()
 
             elif opcode.name == "STOP":
@@ -454,7 +495,7 @@ def _scan_single_stream(data: bytes, start: int, strict_mode: bool, threats: Lis
 # the walk simply returned what it had, and the file read as clean.
 #
 # So the remaining bytes get a second, non-structural pass that looks for the
-# two ways a global can be spelled. It is strictly additive: it can only find
+# ways an import can be spelled. It is strictly additive: it can only find
 # globals the structural walk never saw, and it runs only when that walk stopped
 # early.
 #
@@ -463,56 +504,41 @@ def _scan_single_stream(data: bytes, start: int, strict_mode: bool, threats: Lis
 # `operator.methodcaller("system")` hidden behind a raw array block is therefore
 # out of reach; there is a test that says so.
 
-# `c` + "module\nname\n" — the protocol 0/1 spelling.
-_GLOBAL_OPCODE = re.compile(
-    rb"c([A-Za-z_][A-Za-z0-9_.]{0,255})\n([A-Za-z_][A-Za-z0-9_.]{0,255})\n"
+# The pass searches only for names the blocklist knows, because nothing else it
+# could recover is ever reported (see `_judge_salvaged`). That is what makes it
+# both cheap and hard to exhaust: the search runs in the regex engine, and a
+# buffer full of other names or of stray opcode bytes uses up no limit.
+
+def _alternation(values) -> bytes:
+    return b"|".join(re.escape(v.encode("ascii")) for v in sorted(values))
+
+
+def _sink_modules() -> Set[str]:
+    return set(DANGEROUS_GLOBALS) | set(DANGEROUS_MODULE_FAMILIES)
+
+
+def _sink_names() -> Set[str]:
+    return EXECUTION_ATTRIBUTE_NAMES.union(*DANGEROUS_GLOBALS.values())
+
+
+# `c` (GLOBAL) or `i` (INST) + "module\nname\n". The body is a lookahead so that
+# a match starting one byte early cannot consume the real opcode.
+_NAMED_IMPORT = re.compile(
+    rb"[ci](?=((?:" + _alternation(_sink_modules())
+    + rb")(?:\.[A-Za-z0-9_.]{0,255}+)?)\n("
+    + _alternation(_sink_names()) + rb")\n)"
 )
 
-_STACK_GLOBAL_OPCODE = 0x93
-_SHORT_BINUNICODE_OPCODE = 0x8C
-_BINUNICODE_OPCODE = 0x58
 
-# How far back a `STACK_GLOBAL`'s two operands may be spelled out. A module and
-# a name are short; this is generous and keeps the backward walk bounded.
-_SALVAGE_LOOKBACK = 320
+# The three unicode pushes a STACK_GLOBAL operand can be spelled with, with the
+# declared length captured: SHORT_BINUNICODE, BINUNICODE, BINUNICODE8.
+_PUSH_HEADER = rb"(?:\x8c(.)|X(..)\x00\x00|\x8d(..)\x00{6})"
 
-# Ceilings so that a large adversarial buffer cannot turn the pass into the
-# denial of service that removing the stream cap would have been.
-_SALVAGE_MAX_CANDIDATES = 200_000
-_SALVAGE_MAX_FINDINGS = 50
-
-
-def _string_ending_at(data: bytes, end: int) -> Tuple[str, int] | None:
-    """Read backwards for a unicode push whose bytes finish exactly at ``end``.
-
-    Returns ``(value, start_offset)``. Anchoring on the end is what makes this
-    unambiguous: a length-prefixed string can be identified without knowing
-    where it began, because only one starting offset makes its declared length
-    land on the byte we already have.
-    """
-    for size in range(0, min(256, end - 1)):
-        start = end - 2 - size
-        if start < 0:
-            break
-        if data[start] == _SHORT_BINUNICODE_OPCODE and data[start + 1] == size:
-            try:
-                return data[start + 2:end].decode("utf-8"), start
-            except UnicodeDecodeError:
-                return None
-
-    for size in range(0, min(_SALVAGE_LOOKBACK, end - 4)):
-        start = end - 5 - size
-        if start < 0:
-            break
-        if data[start] == _BINUNICODE_OPCODE:
-            declared = int.from_bytes(data[start + 1:start + 5], "little")
-            if declared == size:
-                try:
-                    return data[start + 5:end].decode("utf-8"), start
-                except UnicodeDecodeError:
-                    return None
-    return None
-
+# Where a push of a sink module, or of one of its submodules, could begin.
+_MODULE_PUSH = re.compile(
+    rb"(?=" + _PUSH_HEADER + rb"(?:" + _alternation(_sink_modules()) + rb"))",
+    re.DOTALL,
+)
 
 # A `MEMOIZE` (and, at lower protocols, a `BINPUT`) sits between a string and
 # whatever consumes it, so the operands of a `STACK_GLOBAL` are rarely flush
@@ -520,68 +546,75 @@ def _string_ending_at(data: bytes, end: int) -> Tuple[str, int] | None:
 #
 #     \x8c\x05posix  \x94  \x8c\x06system  \x94  \x93
 #
-# Anchoring strictly on the end byte therefore finds nothing at all. A couple of
-# bytes of slack are allowed instead, and the length check still decides — a
-# candidate only resolves when its declared length lands exactly where it must.
+# A couple of bytes of slack are allowed for that. The declared lengths still
+# decide: each string has to end exactly where its push says it does.
 _SALVAGE_SLACK = 3
 
+_NAME_PUSH_THEN_STACK_GLOBAL = re.compile(
+    _PUSH_HEADER + rb"(" + _alternation(_sink_names()) + rb")"
+    + rb"(?=.{0,%d}\x93)" % _SALVAGE_SLACK,
+    re.DOTALL,
+)
 
-def _string_before(data: bytes, end: int) -> Tuple[str, int] | None:
-    """``_string_ending_at`` with a few bytes of tolerance for memo opcodes."""
-    for back in range(_SALVAGE_SLACK + 1):
-        if end - back < 2:
-            break
-        found = _string_ending_at(data, end - back)
-        if found:
-            return found
+# A longer module name cannot be a real one.
+_SALVAGE_MAX_MODULE = 320
+
+# Bounds the output. Only sinks are counted, so reaching this is already a
+# CRITICAL result and nothing benign can fill it.
+_SALVAGE_MAX_FINDINGS = 50
+
+
+def _declared_length(match) -> int:
+    """The length a `_PUSH_HEADER` match declares."""
+    raw = match.group(1) or match.group(2) or match.group(3)
+    return int.from_bytes(raw, "little")
+
+
+def _stack_global_at(data: bytes, match) -> Tuple[str, str] | None:
+    """Resolve the STACK_GLOBAL whose module push begins at ``match``, if any."""
+    size = _declared_length(match)
+    if size > _SALVAGE_MAX_MODULE:
+        return None
+    group = 1 if match.group(1) else 2 if match.group(2) else 3
+    begin = match.end(group) + {1: 0, 2: 2, 3: 6}[group]
+    end = begin + size
+    for at in range(end, end + _SALVAGE_SLACK + 1):
+        name = _NAME_PUSH_THEN_STACK_GLOBAL.match(data, at)
+        # The name's own length check: `X` pushing `run` must declare 3.
+        if name is None or _declared_length(name) != len(name.group(4)):
+            continue
+        try:
+            return data[begin:end].decode("utf-8"), name.group(4).decode("ascii")
+        except UnicodeDecodeError:
+            return None
     return None
 
 
 def salvage_globals(data: bytes, start: int = 0) -> List[Tuple[str, str]]:
-    """Recover ``(module, name)`` pairs from a buffer without disassembling it.
+    """Recover blocklisted ``(module, name)`` imports without disassembling.
 
-    Used on the region a structural walk could not cross. Both spellings are
-    handled: the `GLOBAL` opcode's newline-delimited pair, and `STACK_GLOBAL`
-    preceded by two unicode pushes. Order is preserved and duplicates are kept
-    out, so a repeating pattern in array data cannot flood the result.
+    Used on the region a structural walk could not cross. All three spellings
+    are handled: `GLOBAL` and `INST` with their newline-delimited pair, and
+    `STACK_GLOBAL` preceded by two unicode pushes. Duplicates are kept out, so a
+    repeating pattern in array data cannot flood the result.
     """
-    found: List[Tuple[str, str]] = []
-    seen: Set[Tuple[str, str]] = set()
-    if start >= len(data):
-        return found
-    region = data[start:]
+    found: Dict[Tuple[str, str], None] = {}
 
-    for match in _GLOBAL_OPCODE.finditer(region):
-        pair = (match.group(1).decode("ascii"), match.group(2).decode("ascii"))
-        if pair not in seen:
-            seen.add(pair)
-            found.append(pair)
-        if len(found) >= _SALVAGE_MAX_FINDINGS:
-            return found
+    def add(module: str, name: str) -> bool:
+        if is_dangerous_global(module, name):
+            found[(module, name)] = None
+        return len(found) >= _SALVAGE_MAX_FINDINGS
 
-    cursor = 0
-    examined = 0
-    while examined < _SALVAGE_MAX_CANDIDATES:
-        at = region.find(bytes([_STACK_GLOBAL_OPCODE]), cursor)
-        if at == -1:
-            break
-        cursor = at + 1
-        examined += 1
+    for match in _NAMED_IMPORT.finditer(data, start):
+        if add(match.group(1).decode("ascii"), match.group(2).decode("ascii")):
+            return list(found)
 
-        name = _string_before(region, at)
-        if not name:
-            continue
-        module = _string_before(region, name[1])
-        if not module:
-            continue
-        pair = (module[0], name[0])
-        if pair not in seen:
-            seen.add(pair)
-            found.append(pair)
-        if len(found) >= _SALVAGE_MAX_FINDINGS:
+    for match in _MODULE_PUSH.finditer(data, start):
+        pair = _stack_global_at(data, match)
+        if pair and add(*pair):
             break
 
-    return found
+    return list(found)
 
 
 def _judge_salvaged(pairs, strict_mode: bool, threats: List[str]) -> None:

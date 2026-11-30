@@ -84,8 +84,8 @@ class MigrationLinter:
                          # Stack underflow in simulation or non-string args
                          pass
                 
-                # Direct GLOBAL Opcode
-                elif opcode.name == 'GLOBAL':
+                # Opcodes that carry the import inline
+                elif opcode.name in ('GLOBAL', 'INST'):
                     # arg is "module name"
                     if isinstance(arg, str):
                         parts = arg.split(' ')
@@ -99,7 +99,7 @@ class MigrationLinter:
                 # Rule 2: Warn on REDUCE / BUILD
                 # weights_only=True allows REDUCE only if the function being reduced is a safe global.
                 # However, it represents arbitrary execution risk (constructor calls).
-                elif opcode.name in ('REDUCE', 'BUILD', 'INST', 'OBJ'):
+                if opcode.name in ('REDUCE', 'BUILD', 'INST', 'OBJ'):
                      errors.append(LintError(
                          offset=pos,
                          message=f"Arbitrary Execution Risk: Found {opcode.name} opcode.",

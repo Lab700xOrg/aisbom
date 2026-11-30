@@ -1665,6 +1665,18 @@ class DeepScanner:
                     # default, which binds once at import and so ignores both
                     # the remote case and any override.
                     wrapper = pc.describe_container(blob, limit=budget)
+                    # A codec is claimed by the first bytes, and the attacker
+                    # picks those. When the claim does not hold up, or proves
+                    # nothing because a pickle could begin the same way, the
+                    # bytes are read as the pickle a loader may take them for.
+                    doubtful = bool(wrapper["compression"]) and (
+                        wrapper["payload"] is None
+                        or pc.claim_is_ambiguous(blob, wrapper["compression"])
+                    )
+                    if doubtful:
+                        threats = scan_pickle_stream(blob, strict_mode=self.strict_mode)
+                        if wrapper["payload"] is None and looks_like_pickle_stream(blob):
+                            wrapper["compression"] = None
                     if wrapper["compression"]:
                         meta["framework"] = "Joblib"
                         details["container"] = wrapper["compression"]
@@ -1678,7 +1690,7 @@ class DeepScanner:
                             unreadable = wrapper["compression"]
                         else:
                             carries_pickle = True
-                            threats = scan_pickle_stream(
+                            threats = threats + scan_pickle_stream(
                                 wrapper["payload"], strict_mode=self.strict_mode
                             )
                             details["decompressed_bytes"] = len(wrapper["payload"])

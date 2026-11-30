@@ -16,6 +16,14 @@
 
 - **The standalone binaries read a few unusual `requirements.txt` lines differently.** They now include `packaging` 26.4 instead of 26.3. Three kinds of line that 1.8.1 listed are now left out of the SBOM, with the warning described under Fixed: `foo===` with no version, a URL containing a non-breaking or em space, and a marker nested more than 200 parentheses deep. `foo===1.0, >=0.5`, with the space after the comma, was left out and is now listed. Exit codes are unchanged. A `pip` install can already have 26.4, because the allowed range is unchanged.
 
+### Security
+
+- **Imports made by the pickle `INST` opcode are now checked.** `INST` imports a name and calls it in one step, and the scanner did not look at the name. A pickle that ran `os.system` this way was rated MEDIUM with exit `0`, with or without `--strict`. It is now judged like any other import. `--lint` checks it too. Files that passed before can now be CRITICAL.
+
+- **A pickle that resembles a compressed file is now disassembled.** Some pickles begin with bytes that also look like a zlib or bzip2 header. In a `.pkl`, `.joblib`, `.dill` or `.pickle` file these were reported as `MEDIUM (Unscanned Container: …)` and no import was read. If the compression can't be opened, or a pickle could start with the same bytes, the file itself is now scanned as a pickle. One that turns out to be an ordinary pickle is reported as `MEDIUM (Pickle Present)`.
+
+- **Filler bytes can no longer exhaust the search for imports in bytes that don't disassemble.** Filler placed ahead of a payload could use up the search's limits, and a quarter of a megabyte of it took about 30 seconds. Only known dangerous names count towards the limit now, and the 10 MB filler files we tested each take under 5 seconds.
+
 ### Fixed
 
 - **`aisbom diff` refuses files it can't compare.** The error names the file and says that `diff` reads CycloneDX SBOMs only. Refused: SPDX 2.3 and 3.0 files (what `scan --format spdx` writes), both VEX files that `scan --vex` writes, a file whose `bomFormat` is not `CycloneDX`, and a JSON object with neither `bomFormat` nor `components`. To compare, pass the SBOM that `scan --format json` writes. A CycloneDX SBOM with no components, which a scan that finds nothing writes, still compares, and so does a file with a `components` list and no `bomFormat`.

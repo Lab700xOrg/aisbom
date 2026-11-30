@@ -164,6 +164,19 @@ def unwrap_zfile(data: bytes, limit: int = DECOMPRESS_MAX_BYTES) -> Tuple[bytes 
     return decompress(body[start:], _ZLIB, limit)
 
 
+def claim_is_ambiguous(data: bytes, label: str | None) -> bool:
+    """True if bytes that match ``label`` could equally be a bare pickle.
+
+    zlib has no magic number, so its two-byte test also passes for a protocol-0
+    pickle opening `(S`, and a file can be built that is valid as both. Every
+    zlib stream joblib writes uses the full 32K window and so begins 0x78, which
+    is not a pickle opcode; the other window sizes get the second look. The
+    remaining formats either start with a byte no pickle can start with or have
+    a magic long enough that the codec opening is proof.
+    """
+    return label == _ZLIB and not data.startswith(b"\x78")
+
+
 def describe_container(data: bytes, limit: int = DECOMPRESS_MAX_BYTES) -> Dict[str, Any]:
     """Unwrap one layer of compression, if any, and say what was found.
 
