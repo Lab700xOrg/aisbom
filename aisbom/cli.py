@@ -3,6 +3,7 @@ import json
 import os
 import tempfile
 import tomllib
+import unicodedata
 import importlib.metadata
 from enum import Enum
 from rich.console import Console
@@ -44,10 +45,49 @@ app = typer.Typer()
 # highlight=False disables Rich's auto-decoration of numbers/paths/IPs in
 # plain f-strings. Without it, things like "aisbom 1.0.3" or "v1.6" get
 # partial cyan coloring that looks like markup bugs.
-console = Console(highlight=False)
+console = Console(highlight=False, emoji=False)
 # Fetch-failure messages go to stderr so they don't pollute piped stdout
 # (SBOM JSON, markdown) and survive `aisbom scan … > out.json`.
-err_console = Console(stderr=True, highlight=False)
+err_console = Console(stderr=True, highlight=False, emoji=False)
+
+# Emoji sequences and some scripts need these format characters to render.
+_JOINERS = "\u200c\u200d"
+
+
+def _plain(value) -> str:
+    """``value`` as one line of text that any UTF-8 stream can carry.
+
+    Control characters, line breaks, lone surrogates and invisible format
+    characters are shown as escapes. A file name can hold any of them: a line
+    break would start a new log line, and a surrogate cannot be encoded.
+    """
+    return "".join(
+        ch.encode("unicode_escape").decode("ascii")
+        if ch not in _JOINERS
+        and unicodedata.category(ch) in ("Cc", "Cf", "Cs", "Zl", "Zp")
+        else ch
+        for ch in str(value)
+    )
+
+
+def _lit(value) -> str:
+    """``value`` for use inside a Rich markup string, shown as written.
+
+    Every value that comes from the scanned target or from the user goes
+    through here. Rich raises on an unmatched closing tag, and the output is
+    printed before the SBOM is written, so one unescaped value costs the run
+    its document and its exit code.
+    """
+    return escape(_plain(value))
+
+
+def _details_preview(details) -> str:
+    """The first characters of an artifact's details, for the results table."""
+    try:
+        return str(details)[:20]
+    except (RecursionError, ValueError):
+        # Nested too deep, or an integer too long, to turn into text.
+        return ""
 
 
 @app.callback(invoke_without_command=True)
@@ -165,7 +205,7 @@ def _note_target_rewrite(scanner: DeepScanner) -> None:
     """
     original = getattr(scanner, "rewritten_from", None)
     if original:
-        err_console.print(f"[dim]Scanning {original} as {scanner.root_path}[/dim]")
+        err_console.print(f"[dim]Scanning {_lit(original)} as {_lit(scanner.root_path)}[/dim]")
 
 
 def _refuse_remote_target_offline(target: str) -> None:
@@ -176,7 +216,7 @@ def _refuse_remote_target_offline(target: str) -> None:
     """
     if offline.is_offline() and _classify_target(target) != "local":
         console.print(
-            f"[bold red]✖ Cannot scan {target} with --offline[/bold red] — a "
+            f"[bold red]✖ Cannot scan {_lit(target)} with --offline[/bold red] — a "
             "remote target has to be downloaded. Scan a local copy instead, or "
             "drop --offline (and unset AISBOM_OFFLINE)."
         )
@@ -196,7 +236,7 @@ def _resolve_dependency_licenses(results: dict, out: Console) -> None:
         lookup = pypi.resolve_dependency_licenses(dependencies)
     if lookup.error:
         err_console.print(
-            f"[yellow]⚠ {lookup.error}; those dependencies carry no license "
+            f"[yellow]⚠ {_lit(lookup.error)}; those dependencies carry no license "
             "this run.[/yellow]"
         )
     line = (
@@ -488,11 +528,11 @@ def _render_scan_footer(
     if share_url:
         lines.append(
             f"🔗 [bold]View this SBOM online:[/bold] "
-            f"[underline cyan]{_attribution_ref(share_url)}[/underline cyan]"
+            f"[underline cyan]{_lit(_attribution_ref(share_url))}[/underline cyan]"
         )
     elif output_format in (OutputFormat.JSON, OutputFormat.SPDX) and output_path:
         lines.append(
-            f"📊 [bold]Drag [cyan]{output_path}[/cyan] into the offline viewer:[/bold]\n"
+            f"📊 [bold]Drag [cyan]{_lit(output_path)}[/cyan] into the offline viewer:[/bold]\n"
             f"   [underline cyan]{_attribution_ref('https://aisbom.io/viewer')}[/underline cyan]"
         )
         if not share_attempted:
@@ -584,7 +624,7 @@ def _emit_vex(
             # feature a consumer could act on and be badly wrong.
             err_console.print(
                 f"[bold red]✖ Could not read VEX baseline[/bold red] "
-                f"{baseline_path}: {exc}"
+                f"{_lit(baseline_path)}: {_lit(exc)}"
             )
             raise typer.Exit(code=1)
 
@@ -599,7 +639,7 @@ def _emit_vex(
         statements = statements + osv_result.statements
         if osv_result.error:
             err_console.print(
-                f"[yellow]⚠ {osv_result.error}; VEX carries no CVE statements "
+                f"[yellow]⚠ {_lit(osv_result.error)}; VEX carries no CVE statements "
                 "for requirements.txt pins this run.[/yellow]"
             )
 
@@ -609,7 +649,7 @@ def _emit_vex(
         with open(openvex_path, "w") as f:
             f.write(generate_openvex(statements, sbom_serial=serial))
         console.print(
-            f"[bold green]✔ VEX Generated:[/bold green] {openvex_path} (OpenVEX 0.2.0)"
+            f"[bold green]✔ VEX Generated:[/bold green] {_lit(openvex_path)} (OpenVEX 0.2.0)"
         )
 
     if vex_format in (VexFormat.CYCLONEDX, VexFormat.BOTH):
@@ -618,7 +658,7 @@ def _emit_vex(
                 statements, sbom_serial=serial, spec_version=schema_version
             ))
         console.print(
-            f"[bold green]✔ VEX Generated:[/bold green] {cyclonedx_path} "
+            f"[bold green]✔ VEX Generated:[/bold green] {_lit(cyclonedx_path)} "
             f"(CycloneDX v{schema_version} VEX)"
         )
 
@@ -674,7 +714,8 @@ def _generate_markdown(results: dict) -> str:
         hash_short = (art.get("hash") or "")[:8] or "N/A"
 
         lines.append(
-            f"| {art.get('name', '?')} | {art.get('framework', '?')} | {risk_icon} {risk} | {legal_icon} {legal} | {hash_short} |"
+            f"| {_plain(art.get('name', '?'))} | {_plain(art.get('framework', '?'))} | "
+            f"{risk_icon} {_plain(risk)} | {legal_icon} {_plain(legal)} | {hash_short} |"
         )
 
     return "\n".join(lines)
@@ -775,7 +816,7 @@ def scan(
         t = threading.Thread(target=run_version_check_wrapper, daemon=True)
         t.start()
 
-    console.print(Panel.fit(f"🚀 [bold cyan]AIsbom[/bold cyan] Scanning: [underline]{target}[/underline]"))
+    console.print(Panel.fit(f"🚀 [bold cyan]AIsbom[/bold cyan] Scanning: [underline]{_lit(target)}[/underline]"))
 
     _refuse_remote_target_offline(target)
     if share and offline.is_offline():
@@ -790,7 +831,7 @@ def scan(
     # hand back a document the user did not ask for, after a full scan's wait.
     if spdx_version not in _SPDX_VERSIONS:
         console.print(
-            f"[bold red]✖ Unsupported SPDX version:[/bold red] {spdx_version} "
+            f"[bold red]✖ Unsupported SPDX version:[/bold red] {_lit(spdx_version)} "
             f"(expected one of: {', '.join(sorted(_SPDX_VERSIONS))})"
         )
         raise typer.Exit(code=1)
@@ -810,7 +851,7 @@ def scan(
 
     if vex and vex_baseline and not Path(vex_baseline).is_file():
         console.print(
-            f"[bold red]✖ VEX baseline not found:[/bold red] {vex_baseline}"
+            f"[bold red]✖ VEX baseline not found:[/bold red] {_lit(vex_baseline)}"
         )
         raise typer.Exit(code=1)
 
@@ -912,7 +953,7 @@ def scan(
         failures_by_status.setdefault(status, []).append(err)
     for group in failures_by_status.values():
         first = group[0]
-        msg = _format_fetch_error(first.get('exception'), first.get('file', ''))
+        msg = _lit(_format_fetch_error(first.get('exception'), first.get('file', '')))
         if len(group) > 1:
             plural = "file" if len(group) == 2 else "files"
             msg += f" [dim](+{len(group) - 1} more {plural} with the same error)[/dim]"
@@ -991,13 +1032,13 @@ def scan(
             risk_style = "green" if "LOW" in art['risk_level'] else "red"
             legal_style = "red" if "RISK" in art['legal_status'] else "green"
             # Add Hash to table output to prove it works visually
-            display_meta = f"SHA256: {art.get('hash', 'N/A')[:8]}... | " + str(art.get('details', ''))[:20]
+            display_meta = f"SHA256: {art.get('hash', 'N/A')[:8]}... | " + _details_preview(art.get('details', ''))
             table.add_row(
-                art['name'], 
-                art['framework'], 
-                f"[{risk_style}]{art['risk_level']}[/{risk_style}]",
-                f"[{legal_style}]{art['legal_status']}[/{legal_style}]",
-                display_meta
+                _lit(art['name']),
+                _lit(art['framework'] or ""),
+                f"[{risk_style}]{_lit(art['risk_level'])}[/{risk_style}]",
+                f"[{legal_style}]{_lit(art['legal_status'])}[/{legal_style}]",
+                _lit(display_meta)
             )
         console.print(table)
     else:
@@ -1020,9 +1061,9 @@ def scan(
             report = art['details']['lint_report']
             for issue in report:
                 lint_table.add_row(
-                    art['name'],
-                    issue['msg'],
-                    issue['hint']
+                    _lit(art['name']),
+                    _lit(issue['msg']),
+                    _lit(issue['hint'])
                 )
         console.print(lint_table)
         console.print("[dim]Use --no-lint to disable this check.[/dim]\n")
@@ -1048,7 +1089,7 @@ def scan(
     # failed instruction, not a finding about the model.
     for err in target_errors:
         err_console.print(
-            f"[bold red]✖[/bold red] Cannot scan [yellow]{err['file']}[/yellow]: {err['error']}"
+            f"[bold red]✖[/bold red] Cannot scan [yellow]{_lit(err['file'])}[/yellow]: {_lit(err['error'])}"
         )
     # The nudge follows the failure it is about; a fetch failure, when
     # present, owns the fingerprint and already printed its nudge above.
@@ -1063,7 +1104,7 @@ def scan(
     if unreadable:
         console.print("\n[bold red]⚠️ Could not read:[/bold red]")
         for err in unreadable:
-            console.print(f"  - [yellow]{err['file']}[/yellow]: {err['error']}")
+            console.print(f"  - [yellow]{_lit(err['file'])}[/yellow]: {_lit(err['error'])}")
         console.print(
             "\n[dim]These files were not examined, so they carry no risk "
             "verdict. A scan that cannot read an artifact is not a scan that "
@@ -1081,7 +1122,7 @@ def scan(
     if parse_errors:
         console.print("\n[bold red]⚠️ Errors Encountered:[/bold red]")
         for err in parse_errors:
-            console.print(f"  - Could not parse [yellow]{err['file']}[/yellow]: {err['error']}")
+            console.print(f"  - Could not parse [yellow]{_lit(err['file'])}[/yellow]: {_lit(err['error'])}")
     
     # 3. Save to Disk
     if output is None:
@@ -1098,7 +1139,7 @@ def scan(
         with open(output, "w") as f:
             f.write(sbom_json)
         
-        console.print(f"\n[bold green]✔ Compliance Artifact Generated:[/bold green] {output} (CycloneDX v{schema_version})")
+        console.print(f"\n[bold green]✔ Compliance Artifact Generated:[/bold green] {_lit(output)} (CycloneDX v{schema_version})")
 
         if vex:
             _emit_vex(
@@ -1145,7 +1186,7 @@ def scan(
                         res.raise_for_status()
                         share_url = res.json().get("url")
                         
-                        console.print(f"\n[bold green]✔ Share Link Created:[/bold green] [underline cyan]{share_url}[/underline cyan]")
+                        console.print(f"\n[bold green]✔ Share Link Created:[/bold green] [underline cyan]{_lit(share_url)}[/underline cyan]")
                         console.print("[dim]Anyone with this link can view this SBOM. Expires in 30 days.[/dim]")
                         
                         telemetry_threads.append(telemetry.post_event(
@@ -1154,7 +1195,7 @@ def scan(
                             scan_id=scan_id
                         ))
                     except Exception as e:
-                        console.print(f"\n[bold red]✖ Failed to create share link:[/bold red] {e}")
+                        console.print(f"\n[bold red]✖ Failed to create share link:[/bold red] {_lit(e)}")
 
     elif format == OutputFormat.SPDX:
         # 3.0 is opt-in. Existing `--format spdx` users keep byte-identical
@@ -1167,12 +1208,12 @@ def scan(
             spdx_json = generate_spdx_sbom(results)
         with open(output, "w") as f:
             f.write(spdx_json)
-        console.print(f"\n[bold green]✔ Compliance Artifact Generated:[/bold green] {output} (SPDX v{spdx_version})")
+        console.print(f"\n[bold green]✔ Compliance Artifact Generated:[/bold green] {_lit(output)} (SPDX v{spdx_version})")
     else:
         markdown = _generate_markdown(results)
         with open(output, "w") as f:
             f.write(markdown)
-        console.print(f"\n[bold green]✔ Markdown Report Generated:[/bold green] {output}")
+        console.print(f"\n[bold green]✔ Markdown Report Generated:[/bold green] {_lit(output)}")
 
     # Phase 4.3 — acquisition footer (replaces the previous "Visualize this
     # report" panel). Always shown after a successful scan. Drives recurring
@@ -1246,7 +1287,7 @@ def generate_test_artifacts(
     # If it's the current dir, just show "."
     display_path = "." if directory == "." else directory
 
-    console.print(Panel.fit(f"[bold blue]🧪 Generating Test Artifacts in:[/bold blue] {display_path}"))
+    console.print(Panel.fit(f"[bold blue]🧪 Generating Test Artifacts in:[/bold blue] {_lit(display_path)}"))
     
     # 1. Create Mock Malware
     mock_malware_path = create_mock_malware_file(target_path)
@@ -1413,7 +1454,7 @@ def _scan_whole_target(
     file a scan would have written.
     """
     progress.print(
-        Panel.fit(f"🚀 [bold cyan]AIsbom[/bold cyan] Scanning: [underline]{target}[/underline]")
+        Panel.fit(f"🚀 [bold cyan]AIsbom[/bold cyan] Scanning: [underline]{_lit(target)}[/underline]")
     )
     try:
         scanner = DeepScanner(target, strict_mode=strict, lint=False)
@@ -1421,7 +1462,7 @@ def _scan_whole_target(
         with progress.status("[cyan]Scanning...[/cyan]"):
             results = scanner.scan()
     except Exception as exc:
-        console.print(f"[bold red]✖ Scan failed:[/bold red] {exc}")
+        console.print(f"[bold red]✖ Scan failed:[/bold red] {_lit(exc)}")
         _flush_telemetry_threads(telemetry_threads)
         raise typer.Exit(code=1)
 
@@ -1432,7 +1473,7 @@ def _scan_whole_target(
         )
         for err in results["errors"]:
             console.print(
-                f"  [red]•[/red] {err.get('file', '?')}: {err.get('error', '?')}"
+                f"  [red]•[/red] {_lit(err.get('file', '?'))}: {_lit(err.get('error', '?'))}"
             )
         console.print(f"\n[dim]{consequence}[/dim]")
         _flush_telemetry_threads(telemetry_threads)
@@ -1556,7 +1597,7 @@ def score(
         try:
             doc = score_mod.load_sbom(path)
         except score_mod.ScoreInputError as exc:
-            console.print(f"[bold red]✖ {exc}[/bold red]")
+            console.print(f"[bold red]✖ {_lit(exc)}[/bold red]")
             _flush_telemetry_threads(telemetry_threads)
             raise typer.Exit(code=1)
         sbom_path = path
@@ -1584,7 +1625,7 @@ def score(
         doc = json.loads(build_cyclonedx_json(results, "1.7"))
     else:
         console.print(
-            f"[bold red]✖ Cannot score[/bold red] {target}: not an existing file, "
+            f"[bold red]✖ Cannot score[/bold red] {_lit(target)}: not an existing file, "
             "a directory, an hf:// slug or an HTTP(S) URL."
         )
         _flush_telemetry_threads(telemetry_threads)
@@ -1593,7 +1634,7 @@ def score(
     if vex_file:
         vex_documents = [Path(vex_file)]
         if not vex_documents[0].is_file():
-            console.print(f"[bold red]✖ VEX document not found:[/bold red] {vex_file}")
+            console.print(f"[bold red]✖ VEX document not found:[/bold red] {_lit(vex_file)}")
             _flush_telemetry_threads(telemetry_threads)
             raise typer.Exit(code=1)
     else:
@@ -1608,7 +1649,7 @@ def score(
     ))
 
     if json_output:
-        console.print_json(json.dumps(report.to_dict()))
+        console.print_json(json.dumps(report.to_dict()), ensure_ascii=True)
         _flush_telemetry_threads(telemetry_threads)
         if fail_under is not None and report.overall < fail_under:
             raise typer.Exit(code=2)
@@ -1619,7 +1660,7 @@ def score(
         f"[{grade_style}]{report.grade}[/{grade_style}]  "
         f"[bold]{report.overall:.1f}[/bold]/100\n"
         f"[dim]{report.component_count} component(s), "
-        f"{report.model_count} model(s), CycloneDX {report.spec_version or '?'}[/dim]",
+        f"{report.model_count} model(s), CycloneDX {_lit(report.spec_version or '?')}[/dim]",
         title="AIBOM completeness",
     ))
 
@@ -1649,13 +1690,13 @@ def score(
             console.print(
                 f"  [green]{'+' + format(dim.points_recoverable, '.1f'):>6}[/green]  "
                 f"[bold]{dim.label}[/bold]"
-                + (f" [dim]— {dim.summary}[/dim]" if dim.summary else "")
+                + (f" [dim]— {_lit(dim.summary)}[/dim]" if dim.summary else "")
             )
             if dim.remediation:
-                console.print(f"         [cyan]→[/cyan] {dim.remediation}")
+                console.print(f"         [cyan]→[/cyan] {_lit(dim.remediation)}")
             if verbose:
                 for gap in dim.gaps:
-                    console.print(f"           [dim]•[/dim] [dim]{gap}[/dim]")
+                    console.print(f"           [dim]•[/dim] [dim]{_lit(gap)}[/dim]")
         if not verbose and any(len(d.gaps) > 1 for d in plan):
             console.print(
                 "\n[dim]Re-run with --verbose to list every affected component, "
@@ -1696,7 +1737,7 @@ def _lookup_end_of_support(dependencies: list, opted_out: bool) -> tuple[dict, s
         return {}, None
     result = eol.lookup_end_of_support([(name, version) for _, name, version in targets])
     if result.error:
-        console.print(f"[yellow]⚠ {result.error}; those components stay TODO.[/yellow]",
+        console.print(f"[yellow]⚠ {_lit(result.error)}; those components stay TODO.[/yellow]",
                       highlight=False)
     answers = {
         ref: result.answers[(name, version)]
@@ -1722,7 +1763,7 @@ def _lookup_known_exploited(statements: list, opted_out: bool
         return {}, None, None
     result = kev.lookup_known_exploited(ids)
     if result.error:
-        console.print(f"[yellow]⚠ {result.error}; the CISA KEV column stays TODO.[/yellow]",
+        console.print(f"[yellow]⚠ {_lit(result.error)}; the CISA KEV column stays TODO.[/yellow]",
                       highlight=False)
         return None, None, result.error
     return result.added, result.catalog_version, None
@@ -1830,7 +1871,7 @@ def comply(
 
     if _classify_target(target) == "local" and not Path(target).exists():
         console.print(
-            f"[bold red]✖ Cannot build a pack from[/bold red] {target}: not an existing "
+            f"[bold red]✖ Cannot build a pack from[/bold red] {_lit(target)}: not an existing "
             "file or directory, an hf:// slug or an HTTP(S) URL."
         )
         _flush_telemetry_threads(telemetry_threads)
@@ -1845,7 +1886,7 @@ def comply(
                        ("--write-answers-template", write_answers_template)):
         if path and Path(path).resolve() in pack_files:
             console.print(
-                f"[bold red]✖ {flag} {path}[/bold red] is the pack's own "
+                f"[bold red]✖ {flag} {_lit(path)}[/bold red] is the pack's own "
                 f"{pack_files[Path(path).resolve()]}, which this run writes. "
                 "Choose a path outside the pack's files."
             )
@@ -1857,25 +1898,25 @@ def comply(
         try:
             answers = comply_mod.load_answers(Path(answers_file).read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError) as exc:
-            console.print(f"[bold red]✖ Cannot read answers file[/bold red] {answers_file}: {exc}")
+            console.print(f"[bold red]✖ Cannot read answers file[/bold red] {_lit(answers_file)}: {_lit(exc)}")
             _flush_telemetry_threads(telemetry_threads)
             raise typer.Exit(code=1)
         except comply_mod.AnswersError as exc:
-            console.print(f"[bold red]✖ Answers file[/bold red] {answers_file} [bold red]cannot be used:[/bold red]")
+            console.print(f"[bold red]✖ Answers file[/bold red] {_lit(answers_file)} [bold red]cannot be used:[/bold red]")
             for problem in exc.problems:
-                console.print(f"  • {problem}", markup=False, highlight=False)
+                console.print(f"  • {_plain(problem)}", markup=False, highlight=False)
             _flush_telemetry_threads(telemetry_threads)
             raise typer.Exit(code=1)
         for where, word in comply_mod.verdict_words_in(answers):
             console.print(
-                f"[yellow]⚠ {where} uses \"{word}\". It is written as you gave it, "
+                f"[yellow]⚠ {_lit(where)} uses \"{_lit(word)}\". It is written as you gave it, "
                 "but reads as a regulatory verdict; consider describing what you did "
                 "instead.[/yellow]",
                 highlight=False,
             )
     if write_answers_template and Path(write_answers_template).exists():
         console.print(
-            f"[bold red]✖ Not overwriting[/bold red] {write_answers_template}: it already "
+            f"[bold red]✖ Not overwriting[/bold red] {_lit(write_answers_template)}: it already "
             "exists and may hold your answers. Choose another path."
         )
         _flush_telemetry_threads(telemetry_threads)
@@ -1932,7 +1973,7 @@ def comply(
         title = "FDA §524B pack"
         for entry in comply_mod.unmatched_component_answers(doc, answers or comply_mod.Answers()):
             console.print(
-                f"[yellow]⚠ Answers entry ({entry}) matches no component in this scan; "
+                f"[yellow]⚠ Answers entry ({_lit(entry)}) matches no component in this scan; "
                 "its support data was not used.[/yellow]",
                 highlight=False,
             )
@@ -1941,32 +1982,33 @@ def comply(
         title = "EU AI Act pack"
 
     for name, content in pack.items():
-        (out / name).write_text(content)
+        (out / name).write_text(content, errors="backslashreplace")
 
     written = sorted([comply_mod.SBOM_FILE, *vex_names, *pack])
-    console.print(f"\n[bold green]✔ {title} written to[/bold green] {out}/")
+    console.print(f"\n[bold green]✔ {title} written to[/bold green] {_lit(out)}/")
     for name in written:
         console.print(f"  [dim]•[/dim] {name}")
     if write_answers_template:
         # Exclusive create: a file that appeared during the scan is not ours
         # to overwrite either.
         try:
-            with open(write_answers_template, "x", encoding="utf-8") as fh:
+            with open(write_answers_template, "x", encoding="utf-8",
+                      errors="backslashreplace") as fh:
                 fh.write(comply_mod.answers_template(doc))
         except FileExistsError:
             console.print(
-                f"[bold red]✖ Not overwriting[/bold red] {write_answers_template}: it "
+                f"[bold red]✖ Not overwriting[/bold red] {_lit(write_answers_template)}: it "
                 "appeared while the pack was being built. The pack is written; "
                 "rerun with another template path."
             )
             _flush_telemetry_threads(telemetry_threads)
             raise typer.Exit(code=1)
         console.print(
-            f"[bold green]✔ Answers template written to[/bold green] {write_answers_template}. "
+            f"[bold green]✔ Answers template written to[/bold green] {_lit(write_answers_template)}. "
             "Fill it in and pass it back with --answers."
         )
     console.print(
-        f"\n[dim]Start with {out / comply_mod.README_FILE}. Every "
+        f"\n[dim]Start with {_lit(out / comply_mod.README_FILE)}. Every "
         f"'{comply_mod.TODO}' field needs your input, and pre-filled values "
         "should be checked before use. This is not legal advice.[/dim]"
     )
@@ -2015,7 +2057,7 @@ def diff(
         differ = SBOMDiff(path_old, path_new)
         result = differ.compare()
     except Exception as e:
-        console.print(f"[bold red]Error parsing SBOMs:[/bold red] {escape(str(e))}")
+        console.print(f"[bold red]Error parsing SBOMs:[/bold red] {_lit(e)}")
         telemetry_threads.append(telemetry.post_event(
             "cli_error",
             {"command": "diff", "error_type": type(e).__name__},
@@ -2032,7 +2074,7 @@ def diff(
         scan_id=scan_id,
     ))
 
-    console.print(Panel.fit(f"[bold cyan]Comparing[/bold cyan] {path_old.name} -> {path_new.name}"))
+    console.print(Panel.fit(f"[bold cyan]Comparing[/bold cyan] {_lit(path_old.name)} -> {_lit(path_new.name)}"))
 
     table = Table(title="Drift Analysis")
     table.add_column("Component", style="cyan")
@@ -2051,11 +2093,16 @@ def diff(
         sec_style = "bold red" if risk == "CRITICAL" else "green"
         legal_style = "bold red" if legal_stat == "LEGAL RISK" else "green"
         
-        table.add_row(item['name'], "Added", "NEW", f"[{sec_style}]{risk}[/{sec_style}]", f"[{legal_style}]{legal_stat}[/{legal_style}]", f"Lic: {lic}")
+        table.add_row(
+            _lit(item['name']), "Added", "NEW",
+            f"[{sec_style}]{_lit(risk)}[/{sec_style}]",
+            f"[{legal_style}]{_lit(legal_stat)}[/{legal_style}]",
+            f"Lic: {_lit(lic)}",
+        )
 
     # Removed
     for item in result.removed:
-        table.add_row(item['name'], "Removed", "DELETED", "-", "-", "")
+        table.add_row(_lit(item['name']), "Removed", "DELETED", "-", "-", "")
 
     # Changed
     for change in result.changed:
@@ -2066,12 +2113,12 @@ def diff(
         if change.risk_diff:
             old_r, new_r = change.risk_diff
             style = "bold red" if new_r == "CRITICAL" else "yellow"
-            sec_risk_disp = f"{old_r} -> [{style}]{new_r}[/{style}]"
+            sec_risk_disp = f"{_lit(old_r)} -> [{style}]{_lit(new_r)}[/{style}]"
         
         if change.legal_status_diff:
             old_s, new_s = change.legal_status_diff
             style = "bold red" if new_s == "LEGAL RISK" else "green"
-            legal_risk_disp = f"{old_s} -> [{style}]{new_s}[/{style}]"
+            legal_risk_disp = f"{_lit(old_s)} -> [{style}]{_lit(new_s)}[/{style}]"
         
         # If license text changed but status didn't, still allow DETAILS to show the text change
         # But ensure 'Legal Risk' column reflects current status if not drifted
@@ -2086,19 +2133,19 @@ def diff(
         if change.renamed_from:
             # Same bytes under a new name, matched by SHA-256. Informational:
             # a rename alone never fails the diff.
-            details.append(f"from: {change.renamed_from}")
+            details.append(f"from: {_lit(change.renamed_from)}")
 
         if change.license_diff:
             old_l, new_l = change.license_diff
-            details.append(f"Lic: {old_l} -> {new_l}")
+            details.append(f"Lic: {_lit(old_l)} -> {_lit(new_l)}")
             
         if change.version_diff:
             old_v, new_v = change.version_diff
-            details.append(f"Ver: {old_v} -> {new_v}")
+            details.append(f"Ver: {_lit(old_v)} -> {_lit(new_v)}")
             
         if change.hash_diff:
             old_h, new_h = change.hash_diff
-            details.append(f"Hash: {old_h[:8]}... -> [red]{new_h[:8]}...[/red]")
+            details.append(f"Hash: {_lit(old_h[:8])}... -> [red]{_lit(new_h[:8])}...[/red]")
             # If hash drifted, this is an Integrity Failure regardless of scanner score
             if sec_risk_disp == "-":
                 sec_risk_disp = "[bold red]INTEGRITY FAIL[/bold red]"
@@ -2111,7 +2158,7 @@ def diff(
             or change.legal_status_diff or change.license_diff
         )
         table.add_row(
-            change.name,
+            _lit(change.name),
             "Renamed" if change.renamed_from else "Modified",
             "RENAMED" if only_renamed else "DRIFT",
             sec_risk_disp,
