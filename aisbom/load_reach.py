@@ -71,16 +71,25 @@ _MARK_APPEND = frozenset((b"e", b"u", b"\x90"))
 # Memo opcodes and their argument width; None is newline-terminated.
 _MEMO_PUT = {b"\x94": 0, b"q": 1, b"r": 4, b"p": None}
 _MEMO_GET = {b"h": 1, b"j": 4, b"g": None}
-_EXTENSION = frozenset((b"\x82", b"\x83", b"\x84"))
+# Extension lookups and the width of their code.
+_EXTENSION = {b"\x82": 1, b"\x83": 2, b"\x84": 4}
+# Opcodes that call something on the stack, or a method of it.
+_ACTS_ON_STACK = frozenset((
+    b"R", b"b", b"o", b"\x81", b"\x92", b"a", b"e", b"s", b"u", b"\x90",
+))
 
 
 def unpickler_outcome(data: bytes, start: int = 0, complete: bool = True,
-                      max_steps: int = _MAX_STEPS) -> Tuple[str, int]:
+                      max_steps: int = _MAX_STEPS,
+                      through_extensions: bool = False) -> Tuple[str, int]:
     """Walk one pickle from ``start``; return ``(outcome, steps used)``.
 
     ``complete`` says whether ``data`` reaches the end of the file. The stack
     is tracked as an upper bound on its height, which is enough to know that
     an opcode needing more items than that must fail.
+
+    ``through_extensions`` reports an extension lookup only once something acts
+    on the stack after it. The lookup alone runs nothing the file chose.
     """
     size = len(data)
     ran_out = DEAD if complete else CUT
@@ -89,6 +98,7 @@ def unpickler_outcome(data: bytes, start: int = 0, complete: bool = True,
     height = 0
     marked = False      # a MARK has been pushed at some point
     memoized = False
+    extended = False
 
     def line(at: int):
         """``(text, next offset)``; None if too long; text to EOF if unended."""
@@ -110,6 +120,8 @@ def unpickler_outcome(data: bytes, start: int = 0, complete: bool = True,
         op = data[pos:pos + 1]
         pos += 1
 
+        if extended and op in _ACTS_ON_STACK:
+            return REACHES_EXTENSION, steps
         if op in _FIXED:
             width, need, change = _FIXED[op]
             if op == b"0" and marked:
@@ -205,7 +217,13 @@ def unpickler_outcome(data: bytes, start: int = 0, complete: bool = True,
             if not marked or height < 1:
                 return DEAD, steps
         elif op in _EXTENSION:
-            return REACHES_EXTENSION, steps
+            if not through_extensions:
+                return REACHES_EXTENSION, steps
+            pos += _EXTENSION[op]
+            if pos > size:
+                return ran_out, steps
+            extended = True
+            height += 1
         elif op == b".":
             return (REACHES_STOP if height >= 1 else DEAD), steps
         else:
@@ -310,8 +328,9 @@ def cannot_run_on_load(data: bytes, complete: bool = True) -> bool:
 
     budget = _MAX_STEPS - used
     for match in _PROTOCOL_HEADER.finditer(data):
-        outcome, used = unpickler_outcome(data, match.start(), complete, budget)
-        if outcome in (REACHES_IMPORT, UNDECIDED):
+        outcome, used = unpickler_outcome(data, match.start(), complete, budget,
+                                          through_extensions=True)
+        if outcome in (REACHES_IMPORT, REACHES_EXTENSION, UNDECIDED):
             return False
         budget -= used
     return True

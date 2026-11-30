@@ -187,6 +187,29 @@ def test_a_known_payload_behind_raw_data_is_still_named(tmp_path):
     assert "os.system" in art["risk_level"]
 
 
+@pytest.mark.parametrize("stream", [
+    b"\x80\x02\x82\x01)R.",
+    b"\x80\x02\x83\x01\x00)\x81.",
+    b"\x80\x02\x84\x01\x00\x00\x00}b.",
+    b"\x80\x02(\x82\x01o.",
+    b"\x80\x02\x82\x01q\x000h\x00)R.",        # through the memo
+    b"\x80\x04\x82\x01))\x92.",
+    b"\x80\x02\x82\x01Na.",
+    b"\x80\x02\x82\x01(Ne.",
+    b"\x80\x02\x82\x01cplatform\n\xc3\xa9\n.",
+])
+def test_a_prefixed_pickle_that_uses_an_extension_stays_critical(tmp_path, stream):
+    assert _scan(tmp_path, _JUNK + stream)[0]["risk_level"] == CATCH_ALL
+
+
+@pytest.mark.parametrize("stream", [
+    b"\x80\x02\x82\x01", b"\x80\x02\x83\x01", b"\x80\x02\x82\x01\xff", b"\x80\x02\x82\x01.",
+])
+def test_a_prefixed_extension_lookup_nothing_uses_is_not_a_pickle(stream):
+    """Two chance bytes are common in raw weights; a lookup then a call is not."""
+    assert cannot_run_on_load(_JUNK + stream)
+
+
 # --- the walk -------------------------------------------------------------
 
 @pytest.mark.parametrize("data,outcome", [
