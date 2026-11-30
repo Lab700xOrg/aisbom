@@ -26,6 +26,8 @@
 
 - **Chat-template calls and attribute names written as strings are reported.** `os['system'](1)`, `'__cl' ~ 'ass__'`, names spelled with string escapes, `map('attr', ...)` and `{% filter attr(...) %}` passed before and are now CRITICAL. A call on a computed value, such as `x[y](...)`, is a new MEDIUM finding, `JINJA_COMPUTED_CALL`. It doesn't change the exit code. With `--vex`, a template with only that finding is `under_investigation`. A few ordinary templates make such calls. The check still has limits: for example, it does not follow a method stored in a variable, or a name assembled from variables.
 
+- **Two ordinary chat-template shapes are no longer CRITICAL.** `lipsum is defined` (also `cycler`, `joiner`) asks which engine is rendering. `ns.system` reads a field on the template's own `{% set ns = namespace(...) %}`. Calling that field, using those names any other way, or binding `ns` or `namespace` to anything else is still reported.
+
 - **A `requirements.txt` line that can't be read is now reported.** A line such as `foo==` was left out of the SBOM with no message. `scan`, `score` and `comply` now print a warning on stderr with the file and line number. Exit codes and the written files are unchanged.
 
 - **A `requirements.txt` line that names no package is now reported.** A line such as `./pkg` or `git+https://github.com/a/b` without `#egg=` was left out of the SBOM with no message. It now gets the same kind of warning. `-e .` and `.[extras]` stay silent because they install the project itself. Exit codes and the written files are unchanged.

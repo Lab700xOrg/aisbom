@@ -1047,6 +1047,21 @@ _JINJA_NOT_OPERAND = re.compile(
 _JINJA_DOTTED_END = re.compile(r"(?:(?<!\w)\w+\s*\.\s*)+$")
 _JINJA_KEYWORDS = frozenset({"in", "is", "and", "or", "if", "else", "not"})
 
+_JINJA_IS_DEFINED = re.compile(
+    r"(?<![\w.])(?<!\. )(?:lipsum|cycler|joiner) is (?:not )?(?:un)?defined(?!\w)(?! ?[.(\[])"
+)
+_JINJA_NS_FIELD = re.compile(
+    r"(?<![\w.])(?<!\. )ns ?\. ?system(?!\w)(?![\s)\]]*\()"
+)
+# The whole statement: anything after the call could change the value.
+_JINJA_NS_BINDING = re.compile(
+    r"\{%[-+]? ?set ns ?= ?namespace ?\([^()]*\) ?[-+]?%\}"
+)
+_JINJA_NS_OTHER_USE = re.compile(r"(?<!\w)ns(?!\w)(?! ?\.)")
+_JINJA_NAMESPACE_OTHER_USE = re.compile(
+    r"(?<!\w)namespace(?!\w)(?! ?\()|(?<!\w)macro namespace(?!\w)"
+)
+
 # Names with no plausible use as a data key, reported without a call.
 # `x['system']` is not one: templates look roles up that way.
 _JINJA_SUBSCRIPT_NAMES = ("popen", "Popen", "check_output", "subprocess", "importlib")
@@ -1113,8 +1128,8 @@ def _read_jinja_block(
         parts.append(point)
 
 
-def _jinja_code(template: str) -> Tuple[str, List[str]]:
-    """Return the parts of a template that can execute, and their string literals.
+def _jinja_code(template: str) -> Tuple[str, List[str], bool]:
+    """Return a template's executable parts, string literals, and if it is well formed.
 
     Output text, comments and ``raw`` sections are dropped, and string literals
     inside blocks are replaced by numbered marks. These have to be told apart in one pass: a quote
@@ -1136,7 +1151,7 @@ def _jinja_code(template: str) -> Tuple[str, List[str]]:
     while True:
         opener = _JINJA_OPENER.search(template, pos)
         if opener is None:
-            return " ".join(parts), literals
+            return " ".join(parts), literals, True
         start = opener.start()
 
         if opener.group() == "{#":
@@ -1157,7 +1172,7 @@ def _jinja_code(template: str) -> Tuple[str, List[str]]:
                 continue
 
         parts.append(template[start:])
-        return " ".join(parts), literals
+        return " ".join(parts), literals, False
 
 
 def _opens_jinja_list(code: str, start: int) -> bool:
@@ -1186,6 +1201,27 @@ def _opens_jinja_list(code: str, start: int) -> bool:
     return operand not in _JINJA_KEYWORDS and not _JINJA_NOT_OPERAND.search(
         before[:keyword.start()]
     )
+
+
+def _without_ordinary_uses(code: str) -> str:
+    """Remove two ordinary uses of a listed name. Expects single spaces.
+
+    ``lipsum is defined`` asks which engine is rendering and yields a bool.
+
+    ``ns.system`` is a field on the template's own namespace, read or assigned.
+    The template controls every name it binds, even in a branch that never
+    runs, so this is limited to the name ``ns`` and holds only if nothing else
+    can be bound to ``ns`` or ``namespace``. A call is never removed.
+    """
+    code = _JINJA_IS_DEFINED.sub(" ", code)
+    if not _JINJA_NS_FIELD.search(code):
+        return code
+    rest, bindings = _JINJA_NS_BINDING.subn(" ", code)
+    if not bindings or _JINJA_NS_OTHER_USE.search(rest):
+        return code
+    if _JINJA_NAMESPACE_OTHER_USE.search(code):
+        return code
+    return _JINJA_NS_FIELD.sub(" ", code)
 
 
 def _jinja_string(marks: str, literals: List[str]) -> str:
@@ -1241,7 +1277,7 @@ def scan_jinja_template(template: str) -> List[str]:
             f"analyzed first {JINJA_TEMPLATE_MAX_CHARS}"
         )
 
-    code, literals = _jinja_code(subject)
+    code, literals, well_formed = _jinja_code(subject)
 
     # Joining and escapes can spell a name that appears nowhere in the text.
     strings = "\n".join(
@@ -1278,12 +1314,13 @@ def scan_jinja_template(template: str) -> List[str]:
 
     # Call and context checks run against code only, so that neither prose about
     # a "system." nor comparing a role to 'system' is read as calling it.
+    uses = _without_ordinary_uses(compact) if well_formed else compact
     for token, pattern in _JINJA_CALL_PATTERNS:
-        if pattern.search(code) or token in subscripts:
+        if pattern.search(uses) or token in subscripts:
             threats.append(f"JINJA_DANGEROUS_CALL: {token}")
 
     for token, pattern in _JINJA_LEAK_PATTERNS:
-        if pattern.search(code):
+        if pattern.search(uses):
             threats.append(f"JINJA_CONTEXT_LEAK: {token}")
 
     for match in _JINJA_INCLUSION.finditer(code):
