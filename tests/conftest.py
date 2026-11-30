@@ -14,6 +14,11 @@ module behavior is the subject under test.
 
 from __future__ import annotations
 
+import itertools
+import os
+import subprocess
+from pathlib import Path
+
 import pytest
 
 
@@ -38,6 +43,86 @@ def _stub_telemetry(request, monkeypatch):
     monkeypatch.setattr("aisbom.telemetry.get_or_init_config", lambda: {})
     monkeypatch.setattr("aisbom.telemetry.get_config_dir", lambda: None)
     monkeypatch.setattr("aisbom.telemetry.is_ci", lambda: False)
+
+
+def _find_real_homes() -> list[str]:
+    """Every folder that counts as the home of whoever is running the suite.
+
+    HOME and the account database can differ, and Path.home() falls back to
+    the second when HOME is missing.
+    """
+    homes = [os.path.expanduser("~")]
+    try:
+        import pwd
+
+        homes.append(pwd.getpwuid(os.getuid()).pw_dir)
+    except (ImportError, KeyError):  # Windows, or a uid with no account
+        pass
+    return list(dict.fromkeys(os.path.realpath(home) for home in homes))
+
+
+# Computed at import, before any fixture moves HOME.
+_REAL_HOMES = _find_real_homes()
+_home_numbers = itertools.count()
+_HOME_VAR = "USERPROFILE" if os.name == "nt" else "HOME"
+
+
+@pytest.fixture
+def real_homes() -> list[str]:
+    return list(_REAL_HOMES)
+
+
+@pytest.fixture(scope="session")
+def _homes_base(tmp_path_factory):
+    return tmp_path_factory.mktemp("homes")
+
+
+@pytest.fixture(autouse=True)
+def isolated_home(_homes_base, monkeypatch) -> Path:
+    """Give every test, and every process it starts, an empty home.
+
+    Subprocesses are out of reach of the module patches above, and the CLI
+    keeps loop_state.json up to date even when offline, so a real home here
+    means a real file rewritten or deleted.
+
+    A sibling of `tmp_path` rather than a child: tests list `tmp_path`.
+    """
+    home = _homes_base / str(next(_home_numbers))
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    return home
+
+
+_POPEN_INIT = subprocess.Popen.__init__
+_POPEN_ENV_POSITION = 10
+
+
+@pytest.fixture(autouse=True)
+def _refuse_real_home_in_subprocesses(monkeypatch, isolated_home):
+    """Fail any test that starts a process with the real home.
+
+    Checked before the process starts, so a mistake costs a red test and not
+    the contents of ~/.aisbom. `pytest.fail` raises a BaseException, which an
+    `except Exception` around the launch cannot swallow.
+    """
+
+    def checked_init(self, args, *rest, **kwargs):
+        env = kwargs.get("env")
+        if env is None and len(rest) > _POPEN_ENV_POSITION - 1:
+            env = rest[_POPEN_ENV_POSITION - 1]
+        home = (os.environ if env is None else env).get(_HOME_VAR)
+        if not home or os.path.realpath(home) in _REAL_HOMES:
+            # Popen.__del__ runs on the half-built object and reads this.
+            self._child_created = False
+            pytest.fail(
+                f"test subprocess would run with the real home ({_HOME_VAR}={home!r}); "
+                "pass on os.environ or set a temporary one",
+                pytrace=True,
+            )
+        _POPEN_INIT(self, args, *rest, **kwargs)
+
+    monkeypatch.setattr(subprocess.Popen, "__init__", checked_init)
 
 
 class _OfflineOSV:
