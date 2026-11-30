@@ -130,11 +130,11 @@ def test_ctranslate2_other_specs_are_recognised(tmp_path):
     _ct2_bytes(variables=0),              # a model with no variables
     _ct2_bytes(spec=b"Whis\x01perSpec"),  # not an identifier
 ])
-def test_ctranslate2_near_misses_stay_in_the_catch_all(tmp_path, blob):
+def test_ctranslate2_near_misses_stay_unidentified(tmp_path, blob):
     path = tmp_path / "model.bin"
     path.write_bytes(blob)
     art, _ = _scan_one(path)
-    assert art["risk_level"] == "CRITICAL (Legacy Binary)"
+    assert art["risk_level"] == "MEDIUM (Unidentified Binary)"
 
 
 # --- ONNX under a PyTorch extension ----------------------------------------
@@ -191,11 +191,11 @@ def test_falconsai_onnx_head_is_recognised(tmp_path):
     b"\x08\xc8\x01\x12\x03abc:\x02\x0a\x00",  # ir_version 200
     b"\x10\x07\x12\x03abc:\x02\x0a\x00",     # does not start with ir_version
 ])
-def test_onnx_near_misses_stay_in_the_catch_all(tmp_path, blob):
+def test_onnx_near_misses_stay_unidentified(tmp_path, blob):
     path = tmp_path / "model.pt"
     path.write_bytes(blob + _FILLER)
     art, _ = _scan_one(path)
-    assert art["risk_level"] == "CRITICAL (Legacy Binary)"
+    assert art["risk_level"] == "MEDIUM (Unidentified Binary)"
 
 
 # --- SafeTensors / GGUF under a PyTorch extension ---------------------------
@@ -240,11 +240,11 @@ def test_openvino_bin_with_its_ir_graph_is_low(tmp_path):
     assert results["errors"] == []
 
 
-def test_openvino_bin_alone_stays_in_the_catch_all(tmp_path):
+def test_openvino_bin_alone_stays_unidentified(tmp_path):
     path = tmp_path / "openvino_model.bin"
     path.write_bytes(_OPENVINO_BIN)
     art, _ = _scan_one(path)
-    assert art["risk_level"] == "CRITICAL (Legacy Binary)"
+    assert art["risk_level"] == "MEDIUM (Unidentified Binary)"
 
 
 @pytest.mark.parametrize("xml", [
@@ -258,7 +258,7 @@ def test_openvino_sibling_that_is_not_an_ir_graph_does_not_count(tmp_path, xml):
     path = tmp_path / "openvino_model.bin"
     path.write_bytes(_OPENVINO_BIN)
     art, _ = _scan_one(path)
-    assert art["risk_level"] == "CRITICAL (Legacy Binary)"
+    assert art["risk_level"] == "MEDIUM (Unidentified Binary)"
 
 
 def test_openvino_ir_graph_with_a_leading_comment_counts(tmp_path):
@@ -323,19 +323,19 @@ def test_coreml_weight_blob_is_low(tmp_path, rel):
     assert results["errors"] == []
 
 
-def test_coreml_header_outside_a_weights_folder_stays_in_the_catch_all(tmp_path):
+def test_coreml_header_outside_a_weights_folder_stays_unidentified(tmp_path):
     path = tmp_path / "weight.bin"
     path.write_bytes(_coreml_bytes())
     art, _ = _scan_one(path)
-    assert art["risk_level"] == "CRITICAL (Legacy Binary)"
+    assert art["risk_level"] == "MEDIUM (Unidentified Binary)"
 
 
-def test_coreml_path_without_the_blob_header_stays_in_the_catch_all(tmp_path):
+def test_coreml_path_without_the_blob_header_stays_unidentified(tmp_path):
     path = tmp_path / "m.mlmodelc" / "weights" / "weight.bin"
     path.parent.mkdir(parents=True)
     path.write_bytes(_FILLER)
     art, _ = _scan_one(path)
-    assert art["risk_level"] == "CRITICAL (Legacy Binary)"
+    assert art["risk_level"] == "MEDIUM (Unidentified Binary)"
 
 
 def test_pickle_payload_at_a_coreml_path_is_still_critical(tmp_path):
@@ -477,7 +477,7 @@ def test_remote_openvino_bin_without_a_listed_graph_never_fetches_one(monkeypatc
     results = DeepScanner("hf://o/m").scan()
 
     (art,) = results["artifacts"]
-    assert art["risk_level"] == "CRITICAL (Legacy Binary)"
+    assert art["risk_level"] == "MEDIUM (Unidentified Binary)"
     assert fetched == ["openvino/openvino_model.bin"]
 
 

@@ -11,6 +11,7 @@ from pathlib import Path, PurePath, PurePosixPath
 from pip_requirements_parser import RequirementsFile
 from aisbom import pickle_containers as pc
 from aisbom import protobuf_reader as pb
+from aisbom.load_reach import cannot_run_on_load
 from aisbom.safety import (
     PICKLE_SCAN_INCOMPLETE,
     _threat_kind as _jinja_threat_kind,
@@ -1403,6 +1404,9 @@ class DeepScanner:
                 if not isinstance(content, bytes):
                     content = bytes(content)
 
+                # A read that filled the window may have left bytes behind it.
+                window_full = len(content) >= PICKLE_MAX_SCAN_BYTES
+
                 container = self._identify_container(content)
                 if container:
                     # Deliberately not unpacked: doing so would put a 7z
@@ -1482,8 +1486,25 @@ class DeepScanner:
                             "archive, not a pickle stream, and not a valid "
                             "`.pth` path configuration",
                         )
+                    elif (
+                        self._hdf5_signature_offset(content) is None
+                        and cannot_run_on_load(content, complete=not window_full)
+                    ):
+                        # Raw data in no format we know. Nothing that loads it
+                        # could get as far as running code, so it is not an
+                        # incident, but it has not been identified either.
+                        meta["risk_level"] = "MEDIUM (Unidentified Binary)"
+                        # Claiming PyTorch would emit `aisbom:format = pickle`
+                        # for a file shown not to be one.
+                        meta["framework"] = None
+                        meta["details"]["unidentified_reason"] = (
+                            "no recognised model format, and the bytes cannot be "
+                            "unpickled far enough to import anything"
+                        )
+                        if window_full:
+                            meta["details"]["scan_incomplete"] = True
                     else:
-                        # Binary, not a parsable pickle, not a known container.
+                        # Binary, and not shown to be harmless to load.
                         meta["risk_level"] = "CRITICAL (Legacy Binary)"
         except Exception as e:
             meta["error"] = str(e)

@@ -94,9 +94,18 @@ def test_benign_bare_pickle_is_medium_not_critical(tmp_path):
     assert art["risk_level"] == "MEDIUM (Pickle Present)"
 
 
-def test_unparsable_binary_is_still_critical(tmp_path):
-    """Bytes that are neither text, nor a pickle, nor a known container."""
+def test_unparsable_binary_that_cannot_run_is_medium(tmp_path):
+    """Neither text, nor a pickle, nor a known container, and dead at byte 0."""
     (tmp_path / "model.pt").write_bytes(bytes(range(256)) * 4)
+    art = DeepScanner(str(tmp_path)).scan()["artifacts"][0]
+
+    assert art["risk_level"] == "MEDIUM (Unidentified Binary)"
+
+
+def test_unparsable_binary_that_imports_first_is_still_critical(tmp_path):
+    """The same bytes after a call: a loader runs it before it fails on them."""
+    payload = b"cplatform\nnode\n(tR"
+    (tmp_path / "model.pt").write_bytes(payload + bytes(range(256)) * 4)
     art = DeepScanner(str(tmp_path)).scan()["artifacts"][0]
 
     assert art["risk_level"] == "CRITICAL (Legacy Binary)"
