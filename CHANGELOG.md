@@ -24,6 +24,8 @@
 
 - **Chat-template calls and attribute names written as strings are reported.** `os['system'](1)`, `'__cl' ~ 'ass__'`, names spelled with string escapes, `map('attr', ...)` and `{% filter attr(...) %}` passed before and are now CRITICAL. A call on a computed value, such as `x[y](...)`, is a new MEDIUM finding, `JINJA_COMPUTED_CALL`. It doesn't change the exit code. With `--vex`, a template with only that finding is `under_investigation`. A few ordinary templates make such calls. The check still has limits: for example, it does not follow a method stored in a variable, or a name assembled from variables.
 
+- **A `requirements.txt` line that can't be read is now reported.** A line such as `foo==` was left out of the SBOM with no message. `scan`, `score` and `comply` now print a warning on stderr with the file and line number. Exit codes and the written files are unchanged.
+
 ## 1.8.1 — 2026-11-29
 
 > **If you use the GitHub Action, update to this release.** A crafted license in a model file could turn a CRITICAL finding into "No CRITICAL or HIGH risks found" in the Action's PR comment. Workflows on `@v1` get the fix automatically. Workflows pinned to a tag or commit need to move to `v1.8.1`. The scanner and its output are the same as in 1.8.0.

@@ -151,6 +151,10 @@ The cases are a git-LFS pointer stub (the usual one — a clone without `git lfs
 
 > **Upgrading:** before v1.7.0 these files were reported as `Risk: LOW` with a confident framework label and exited `0`, so a truncated download could pass a CI gate as a clean model. If your tree contains unreadable files, those scans now exit `1`. That is the behaviour the exit-code table above always documented; the files were never examined.
 
+### Requirement lines that could not be read
+
+A `requirements.txt` line the parser rejects, such as `foo==`, adds no dependency to the SBOM. `scan`, `score` and `comply` name the file and line number in a warning on stderr. The exit code does not change. The line's text is not printed, because it can hold a URL's credentials.
+
 ### Scan a Hugging Face model
 
 ```bash
