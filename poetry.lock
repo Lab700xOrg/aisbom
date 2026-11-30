@@ -1157,7 +1157,7 @@ files = [
 
 [package.dependencies]
 numpy = [
-    {version = ">=2.0.0"},
+    {version = ">=2.0.0", markers = "python_version < \"3.13\""},
     {version = ">=2.1.0", markers = "python_version == \"3.13\""},
     {version = ">=2.3.0", markers = "python_version >= \"3.14\""},
 ]
@@ -2319,14 +2319,14 @@ files = [
 
 [[package]]
 name = "typer"
-version = "0.27.3"
+version = "0.28.0"
 description = "Typer, build great CLIs. Easy to code. Based on Python type hints."
 optional = false
 python-versions = ">=3.10"
 groups = ["main"]
 files = [
-    {file = "typer-0.27.3-py3-none-any.whl", hash = "sha256:e50022f28b82a86313e54501317a1db64bf8f8d036ff8cfe5ca7e47675454aff"},
-    {file = "typer-0.27.3.tar.gz", hash = "sha256:d0396f770a560ab1b0a8504e13b5f254b728cedb05c61cf0359e944e50ce8901"},
+    {file = "typer-0.28.0-py3-none-any.whl", hash = "sha256:afd18929180b706c5e9a239f53c3c8136903553c0c2d460598bbaa924191d4ab"},
+    {file = "typer-0.28.0.tar.gz", hash = "sha256:69ab84ef79fd601cff071bbd2566d855ecadfd93adbc4b3360b9924359bdd857"},
 ]
 
 [package.dependencies]
@@ -2396,4 +2396,4 @@ test = ["pytest", "pytest-cov"]
 [metadata]
 lock-version = "2.1"
 python-versions = "^3.11"
-content-hash = "37d67ec680233b50a92b1f2e2af4c8e9311d2871361bcad24d449dda4c330c57"
+content-hash = "c432e1f1b79c0ed0ea3b4d707c86ec6581f00c10c3aece52dabe11e8a8616aa3"
