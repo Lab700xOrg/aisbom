@@ -81,6 +81,36 @@ def _lit(value) -> str:
     return escape(_plain(value))
 
 
+# How many files, and how many lines of each, the warning below names.
+_MAX_UNPARSED_SHOWN = 10
+
+
+def _warn_unparsed_requirements(results: dict) -> None:
+    """Name the requirements.txt lines that could not be read, on stderr.
+
+    A warning and not an error: the exit code stays the same.
+    """
+    entries = results.get("unparsed_requirements") or []
+    if not entries:
+        return
+    err_console.print(
+        "[yellow]⚠ Some requirements.txt lines could not be read, so they are "
+        "missing from the dependency list:[/yellow]"
+    )
+    for entry in entries[:_MAX_UNPARSED_SHOWN]:
+        lines = entry["lines"]
+        shown = ", ".join(str(n) for n in lines[:_MAX_UNPARSED_SHOWN])
+        if len(lines) > _MAX_UNPARSED_SHOWN:
+            shown += f" and {len(lines) - _MAX_UNPARSED_SHOWN} more"
+        label = "line" if len(lines) == 1 else "lines"
+        err_console.print(
+            f"  - [yellow]{_lit(entry['file'])}[/yellow]: {label} {shown}"
+        )
+    hidden = len(entries) - _MAX_UNPARSED_SHOWN
+    if hidden > 0:
+        err_console.print(f"  and {hidden} more {'file' if hidden == 1 else 'files'}")
+
+
 def _details_preview(details) -> str:
     """The first characters of an artifact's details, for the results table."""
     try:
@@ -1076,6 +1106,8 @@ def scan(
         if format in (OutputFormat.JSON, OutputFormat.SPDX):
             _resolve_dependency_licenses(results, console)
 
+    _warn_unparsed_requirements(results)
+
     # Only the outputs that carry model-card data pay for the lookup: the
     # CycloneDX 1.7 modelCard and SPDX 3.0 training datasets. 1.5/1.6, SPDX 2.3
     # and Markdown have nowhere to put it.
@@ -1479,6 +1511,7 @@ def _scan_whole_target(
         _flush_telemetry_threads(telemetry_threads)
         raise typer.Exit(code=1)
 
+    _warn_unparsed_requirements(results)
     _resolve_dependency_licenses(results, progress)
     _match_local_model_cards(results, target, no_hf_lookup, progress)
     return results
