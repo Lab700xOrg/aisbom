@@ -16,6 +16,8 @@
 
 - **`aisbom diff` refuses files it can't compare.** The error names the file and says that `diff` reads CycloneDX SBOMs only. Refused: SPDX 2.3 and 3.0 files (what `scan --format spdx` writes), both VEX files that `scan --vex` writes, a file whose `bomFormat` is not `CycloneDX`, and a JSON object with neither `bomFormat` nor `components`. To compare, pass the SBOM that `scan --format json` writes. A CycloneDX SBOM with no components, which a scan that finds nothing writes, still compares, and so does a file with a `components` list and no `bomFormat`.
 
+- **A safetensors file whose license isn't text no longer stops the scan.** A list, object, number or boolean in the header's `license` crashed CycloneDX output, so no SBOM was written for any file. The file is now reported under "Could not read" with exit `1`, and the rest of the scan completes. An empty list or object, `0` and `false` are reported too; they used to pass with exit `0`. A `null` license still counts as none.
+
 ## 1.8.1 — 2026-11-29
 
 > **If you use the GitHub Action, update to this release.** A crafted license in a model file could turn a CRITICAL finding into "No CRITICAL or HIGH risks found" in the Action's PR comment. Workflows on `@v1` get the fix automatically. Workflows pinned to a tag or commit need to move to `v1.8.1`. The scanner and its output are the same as in 1.8.0.
