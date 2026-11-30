@@ -1776,6 +1776,13 @@ class DeepScanner:
                 
                 # Try to find license key (HuggingFace standard)
                 license_info = metadata.get("license", "Unknown")
+                # Refused before it is stored: every output reads the license as
+                # text, so a list or a number would stop the whole run. `null`
+                # is an absent license.
+                if license_info is not None and not isinstance(license_info, str):
+                    kind = {list: "a list", dict: "an object", bool: "a boolean"}.get(
+                        type(license_info), "a number")
+                    raise ValueError(f"the header's license is {kind}, not text")
                 meta["license"] = license_info
                 meta["legal_status"] = self._assess_legal_risk(license_info)
 
