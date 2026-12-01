@@ -279,6 +279,9 @@ _RUNNABLE_MAGICS = (
     b"#!",
 )
 
+# How much of an `.lzma` stream with no telling prefix is inflated to judge it.
+_MAX_INFLATED = 1024 * 1024
+
 _PROTOCOL_HEADER = re.compile(rb"\x80[\x02-\x05]")
 
 # GLOBAL or INST spelled out anywhere. Protocols 0 and 1 have no header to
@@ -317,6 +320,17 @@ def cannot_run_on_load(data: bytes, complete: bool = True) -> bool:
     also counts, since some loaders seek before they read. False means "not
     shown", not "dangerous".
     """
+    inflated, _ = pc._lzma_by_header(data, _MAX_INFLATED)
+    if inflated is not None:
+        # A loader gets nothing past the point where a stream is damaged, so
+        # what came out is all there is unless it stopped at the limit.
+        if not _is_inert(inflated, complete and len(inflated) < _MAX_INFLATED):
+            return False
+    return _is_inert(data, complete)
+
+
+def _is_inert(data: bytes, complete: bool) -> bool:
+    """`cannot_run_on_load`, for bytes whose wrapper has been dealt with."""
     if data.startswith(_RUNNABLE_MAGICS) or _starts_like_tar(data):
         return False
     # The header alone decides. Inflating to check would miss a stream that

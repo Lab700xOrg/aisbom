@@ -68,7 +68,7 @@ _MAGIC_SUPPORTED = (
     (b"\x1f\x8b", _GZIP),
     (b"BZh", _BZ2),
     (b"\xfd7zXZ\x00", _XZ),
-    (b"\x5d\x00\x00", _LZMA),
+    (b"\x5d\x00", _LZMA),  # what joblib looks for
 )
 
 
@@ -137,8 +137,8 @@ _NOT_ZERO = re.compile(rb"[^\x00]")
 _FOLLOWING_MAGIC = {
     _GZIP: (b"\x1f\x8b",),
     _BZ2: (b"BZh",),
-    _XZ: (b"\xfd7zXZ\x00", b"\x5d\x00\x00"),
-    _LZMA: (b"\xfd7zXZ\x00", b"\x5d\x00\x00"),
+    _XZ: (b"\xfd7zXZ\x00", b"\x5d\x00"),
+    _LZMA: (b"\xfd7zXZ\x00", b"\x5d\x00"),
 }
 
 
@@ -379,6 +379,39 @@ def unwrap_zfile(data: bytes, limit: int = DECOMPRESS_MAX_BYTES) -> Tuple[bytes 
     return decompress(body[start:], _ZLIB, limit)
 
 
+def _is_lzma_header(head: bytes) -> bool:
+    """True for a header `lzma` would take for an `.lzma` stream.
+
+    There is no magic number. These are liblzma's own checks: properties in
+    range, a dictionary of 2^n or 2^n + 2^(n-1) bytes, and a length that is
+    unknown or under 256 GiB.
+    """
+    if len(head) < _LZMA_HEADER_BYTES or head[0] >= 225:
+        return False
+    lc, lp = head[0] % 9, head[0] // 9 % 5
+    if lc + lp > 4:
+        return False
+    size = int.from_bytes(head[5:13], "little")
+    if size != (1 << 64) - 1 and size >= 1 << 38:
+        return False
+    dictionary = int.from_bytes(head[1:5], "little")
+    if dictionary in (0, 0xFFFFFFFF):
+        return True
+    bits = bin(dictionary)[2:].rstrip("0")
+    return bits in ("1", "11")
+
+
+def _lzma_by_header(data: bytes, limit: int) -> Tuple[bytes | None, bool]:
+    """Inflate ``data`` if it is an `.lzma` file with an unusual header.
+
+    Plenty of other files pass the header check, and some inflate to noise, so
+    a payload from here says nothing about what the file was meant to be.
+    """
+    if not _is_lzma_header(data[:_LZMA_HEADER_BYTES]):
+        return None, False
+    return decompress(data, _LZMA, limit)
+
+
 def claim_is_ambiguous(data: bytes, label: str | None) -> bool:
     """True if bytes that match ``label`` could equally be a bare pickle.
 
@@ -389,6 +422,8 @@ def claim_is_ambiguous(data: bytes, label: str | None) -> bool:
     remaining formats either start with a byte no pickle can start with or have
     a magic long enough that the codec opening is proof.
     """
+    if label == _LZMA:
+        return not data.startswith((b"\x5d\x00", b"\xfd7zXZ"))
     return label == _ZLIB and not data.startswith(b"\x78")
 
 
@@ -414,6 +449,9 @@ def describe_container(data: bytes, limit: int = DECOMPRESS_MAX_BYTES) -> Dict[s
 
     label, readable = detect_compression(data[:16])
     if label is None:
+        payload, complete = _lzma_by_header(data, limit)
+        if payload is not None:
+            result.update(compression=_LZMA, payload=payload, truncated=not complete)
         return result
 
     result["compression"] = label

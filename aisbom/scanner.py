@@ -1665,6 +1665,14 @@ class DeepScanner:
                     # default, which binds once at import and so ignores both
                     # the remote case and any override.
                     wrapper = pc.describe_container(blob, limit=budget)
+                    if (wrapper["compression"] == "lzma" and wrapper["payload"]
+                            and pc.claim_is_ambiguous(blob, "lzma")
+                            and cannot_run_on_load(
+                                wrapper["payload"],
+                                len(blob) < budget and len(wrapper["payload"]) < budget)):
+                        # Other files pass for an `.lzma` header too, and what
+                        # comes out of them is noise.
+                        wrapper.update(compression=None, payload=blob, truncated=False)
                     # A codec is claimed by the first bytes, and the attacker
                     # picks those. When the claim does not hold up, or proves
                     # nothing because a pickle could begin the same way, the
