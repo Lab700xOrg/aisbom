@@ -5,6 +5,7 @@ import io
 import json
 import pickletools
 import re
+import sys
 from functools import lru_cache
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -323,11 +324,91 @@ def _resolved_import(module: str, name: str, protocol: int) -> Tuple[str, str]:
     return _compat_pickle.IMPORT_MAPPING.get(module, module), name
 
 
-def _imports_a_sink(module: str, name: str, protocol: int) -> bool:
-    """`is_dangerous_global`, for the name as written or as rewritten."""
-    return is_dangerous_global(module, name) or is_dangerous_global(
-        *_resolved_import(module, name, protocol)
+def _path_steps(module: str, name: str):
+    """Yield ``(owner, attribute)`` for each step of a dotted import.
+
+    From protocol 4 the unpickler resolves ``posixpath`` / ``os.system`` one
+    attribute at a time, and an attribute can be another module. What each step
+    reaches can't be known without importing it, so the owner is taken to be
+    whatever the path calls it. Underscores are dropped because modules import
+    others as ``_os``, and because ``__builtins__`` is one.
+    """
+    parts = name.split(".")[:_MAX_PATH_STEPS]
+    roots = _sink_roots()
+    # Where a module that matters could begin. Usually nowhere, and then there
+    # is nothing to judge.
+    plain = [part.strip("_") for part in parts]
+    # `enum` and `dill` import builtins under these names.
+    plain = ["builtins" if part in ("bltns", "builtin") else part for part in plain]
+    begins = [at for at, part in enumerate(plain) if part in roots]
+    if module.partition(".")[0].strip("_") in roots:
+        yield module, parts[0]
+        owner = module
+        for at in range(1, len(parts)):
+            owner = f"{owner}.{parts[at - 1]}"
+            yield owner, parts[at]
+    for first in begins:
+        owner = plain[first]
+        for at in range(first + 1, len(parts)):
+            yield owner, parts[at]
+            owner = f"{owner}.{plain[at]}"
+
+
+@lru_cache(maxsize=1)
+def _sink_roots() -> frozenset:
+    """The top-level packages that hold a sink or a dual-use constructor."""
+    return frozenset(
+        module.partition(".")[0].strip("_")
+        for module in {*DANGEROUS_GLOBALS, *DANGEROUS_MODULE_FAMILIES,
+                       *(owner for owner, _ in DUAL_USE_CONSTRUCTORS)}
     )
+
+
+# Steps of one path that are judged. A real path has two or three.
+_MAX_PATH_STEPS = 8
+
+
+def _is_path(name: str, protocol: int) -> bool:
+    return protocol >= 4 and "." in name
+
+
+def _imports_a_sink(module: str, name: str, protocol: int) -> bool:
+    """`is_dangerous_global`, for the name as written and as it is resolved."""
+    if is_dangerous_global(module, name):
+        return True
+    if _is_path(name, protocol):
+        # A path too long to judge in full is not a name any pickler writes.
+        return name.count(".") >= _MAX_PATH_STEPS or any(
+            is_dangerous_global(*step) for step in _path_steps(module, name)
+        )
+    return is_dangerous_global(*_resolved_import(module, name, protocol))
+
+
+def _dual_use_import(module: str, name: str, protocol: int) -> bool:
+    """True if an import reaches one of the dual-use constructors."""
+    if (module, name) in DUAL_USE_CONSTRUCTORS:
+        return True
+    return _is_path(name, protocol) and any(
+        step in DUAL_USE_CONSTRUCTORS for step in _path_steps(module, name)
+    )
+
+
+def _path_leaves_the_allowlist(name: str) -> bool:
+    """True if a dotted name runs something, or passes through another module.
+
+    Strict mode's question for protocol 4 and up. ``posixpath`` is allowlisted,
+    but ``os.remove`` reached through it is `os`.
+    """
+    parts = name.split(".")
+    if len(parts) > _MAX_PATH_STEPS or not EXECUTION_ATTRIBUTE_NAMES.isdisjoint(parts):
+        return True
+    for part in parts[:-1]:
+        for owner in (part, part.strip("_")):
+            # `time` is also a class of `datetime`, and runs nothing either way.
+            if (owner in sys.stdlib_module_names and owner not in SAFE_MODULES
+                    and owner != "time"):
+                return True
+    return False
 
 
 # Protocol to assume for bytes whose header is out of reach: the one that
@@ -431,7 +512,7 @@ class _PickleStack:
 
     def pop(self):
         if self.marks and self.marks[-1] >= len(self.values):
-                # Only POP may remove a MARK. Nothing may take a value from under one.
+            # Only POP may remove a MARK. Nothing may take a value from under one.
             return None
         return self.values.pop() if self.values else None
 
@@ -520,7 +601,9 @@ def _scan_single_stream(data: bytes, start: int, strict_mode: bool, threats: Lis
     def resolve(module, name):
         if not module or not name:
             return
-        if (module, name) in DUAL_USE_CONSTRUCTORS:
+        if (module, name) not in DUAL_USE_CONSTRUCTORS:
+            judge_import(module, name)
+        if _dual_use_import(module, name, protocol):
             # Defer: the argument decides. Recorded even in strict mode, where
             # the module is allowlisted and would otherwise pass unexamined.
             # A constructor still waiting is judged on what it has so far, not
@@ -528,13 +611,15 @@ def _scan_single_stream(data: bytes, start: int, strict_mode: bool, threats: Lis
             settle_dual()
             pending["ctor"] = (module, name)
             pending["args"] = []
-            return
+
+    def judge_import(module, name):
         # Reported as the file spells it, judged also by what it becomes.
         if strict_mode:
             # The allowlist is applied to the spelling only: it accepts
             # `itertools.imap`, and what that becomes (`map`) is no sink.
             if (not _is_safe_import(module, name)
-                    or _imports_a_sink(module, name, protocol)):
+                    or _imports_a_sink(module, name, protocol)
+                    or (_is_path(name, protocol) and _path_leaves_the_allowlist(name))):
                 threats.append(f"UNSAFE_IMPORT: {module}.{name}")
         elif _imports_a_sink(module, name, protocol):
             threats.append(f"{module}.{name}")
@@ -556,7 +641,9 @@ def _scan_single_stream(data: bytes, start: int, strict_mode: bool, threats: Lis
         # The same judgement from the stack, which also knows arguments that
         # were built before the constructor and fetched from the memo.
         called = used[0] if used else None
-        if not isinstance(called, _Opaque) or called.import_ not in DUAL_USE_CONSTRUCTORS:
+        if not isinstance(called, _Opaque) or called.import_ is None or not all(called.import_):
+            return
+        if not _dual_use_import(*called.import_, protocol):
             return
         sink = _sink_inside(used[1:])
         if sink is not None:
@@ -638,7 +725,9 @@ def _scan_single_stream(data: bytes, start: int, strict_mode: bool, threats: Lis
                 inst = opcode.name == "INST"
                 # What INST leaves on the stack is an instance, not the import.
                 stack.step(effect, None if inst else (module, name))
-                if inst and (module, name) in DUAL_USE_CONSTRUCTORS:
+                if inst and module and _dual_use_import(module, name, protocol):
+                    if (module, name) not in DUAL_USE_CONSTRUCTORS:
+                        judge_import(module, name)
                     if earlier_sink_name is not None:
                         threats.append(dual_label((module, name), earlier_sink_name))
                 elif not (strict_mode and inst and module == "mport" and " " in name):
@@ -745,10 +834,28 @@ _SALVAGE_SLACK = 5
 # A quick look for the push of a sink name within the slack. It only compares a
 # prefix, so `_string_push_at` still has to read the name itself.
 _NAME_PUSH = (
-    rb".{0,%d}?(?:[\x8cU].|[XT].\x00{3}|\x8d.\x00{7}|V|S['\"])(?:" % _SALVAGE_SLACK
+    rb".{0,%d}?(?:[\x8cU].|[XT].\x00{3}|\x8d.\x00{7}|V|S['\"])"
+    rb"(?:[A-Za-z0-9_]{1,32}+\.)?(?:" % _SALVAGE_SLACK
     + _alternation(_sink_names()) + rb")"
 )
 _NAME_PUSH_NEARBY = re.compile(_NAME_PUSH, re.DOTALL)
+
+# From here on a dotted name is resolved attribute by attribute. Ordinary text
+# never holds these two bytes, so it can't spell a path by accident.
+_PROTOCOL_WITH_PATHS = re.compile(rb"\x80[\x04\x05]")
+
+# GLOBAL or INST with a dotted name.
+_DOTTED_IMPORT = re.compile(
+    rb"[ci](?=([A-Za-z_][A-Za-z0-9_.]{0,99}+)\n([A-Za-z0-9_]{1,64}+\.[A-Za-z0-9_.]{1,127}+)\n)"
+)
+
+# A dotted name nearly flush against a STACK_GLOBAL, however it was pushed. The
+# module is left out: a path that leads to a sink says so by itself, and the one
+# that needs its module (`asyncio`, `subprocess.…`) is found from the module push.
+_DOTTED_PUSH = re.compile(
+    rb"([A-Za-z0-9_]{1,64}+\.[A-Za-z0-9_.]{1,127}+)(?=.{0,%d}?\x93)" % (_SALVAGE_SLACK + 2),
+    re.DOTALL,
+)
 
 # Where a push of a sink module could begin, in any of the spellings a
 # STACK_GLOBAL operand can have: SHORT_BINUNICODE, SHORT_BINSTRING, BINUNICODE,
@@ -804,7 +911,7 @@ def _string_push_at(data: bytes, at: int) -> Tuple[bytes, int] | None:
     return data[begin:begin + size], begin + size
 
 
-def _stack_global_at(data: bytes, at: int) -> Tuple[str, str] | None:
+def _stack_global_at(data: bytes, at: int, paths: bool = False) -> Tuple[str, str] | None:
     """Resolve the STACK_GLOBAL whose module push begins at ``at``, if any."""
     pushed = _string_push_at(data, at)
     if pushed is None:
@@ -823,9 +930,33 @@ def _stack_global_at(data: bytes, at: int) -> Tuple[str, str] | None:
             module, name = raw_module.decode("utf-8"), raw_name.decode("utf-8")
         except UnicodeDecodeError:
             continue
-        if _imports_a_sink(module, name, _UNKNOWN_PROTOCOL):
+        if _imports_a_sink(module, name, _UNKNOWN_PROTOCOL) or (
+            paths and _imports_a_sink(module, name, 4)
+        ):
             return module, name
     return None
+
+
+def _salvage_paths(data: bytes, start: int):
+    """Yield the sinks that dotted names lead to, for `salvage_globals`."""
+    for match in _DOTTED_IMPORT.finditer(data, start):
+        module, name = match.group(1).decode("ascii"), match.group(2).decode("ascii")
+        if _imports_a_sink(module, name, 4):
+            yield module, name
+
+    for match in _DOTTED_PUSH.finditer(data, start):
+        # The byte before the text may be a length that reads as a letter, so
+        # the path is also tried without its first character. Anything before
+        # the sink's own module makes no difference.
+        text = match.group(1).decode("ascii")
+        if ".." in text:
+            continue
+        for path in (text, text[1:]):
+            first, _, rest = path.partition(".")
+            # Judged as a path on a module that matters to nothing.
+            if rest and _imports_a_sink("?", path, 4):
+                yield first, rest
+                break
 
 
 def salvage_globals(data: bytes, start: int = 0) -> List[Tuple[str, str]]:
@@ -849,9 +980,19 @@ def salvage_globals(data: bytes, start: int = 0) -> List[Tuple[str, str]]:
         if add(match.group(1).decode("ascii"), match.group(2).decode("ascii")):
             return list(found)
 
+    header = _PROTOCOL_WITH_PATHS.search(data, start)
+    paths_from = header.end() if header else len(data)
+
     for match in _MODULE_PUSH.finditer(data, start):
-        pair = _stack_global_at(data, match.start())
-        if pair and add(*pair):
+        pair = _stack_global_at(data, match.start(), match.start() >= paths_from)
+        if pair:
+            found[pair] = None
+            if len(found) >= _SALVAGE_MAX_FINDINGS:
+                return list(found)
+
+    for pair in _salvage_paths(data, paths_from):
+        found[pair] = None
+        if len(found) >= _SALVAGE_MAX_FINDINGS:
             break
 
     return list(found)
@@ -874,8 +1015,6 @@ def _judge_salvaged(pairs, strict_mode: bool, threats: List[str]) -> None:
     """
     already = set(threats)
     for module, name in pairs:
-        if not _imports_a_sink(module, name, _UNKNOWN_PROTOCOL):
-            continue
         label = f"UNSAFE_IMPORT: {module}.{name}" if strict_mode else f"{module}.{name}"
         if label not in already:
             already.add(label)

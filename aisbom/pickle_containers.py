@@ -108,6 +108,10 @@ def detect_compression(head: bytes) -> Tuple[str | None, bool]:
     return None, False
 
 
+# Compressed streams read from one file. An empty one can take under 20 bytes, and
+# setting up a decompressor for each is the expensive part.
+MAX_MEMBERS = 4096
+
 # Step sizes for `decompress`: how much input is fed and output taken per call.
 _FEED_BYTES = 16 * 1024
 _TAKE_BYTES = 64 * 1024
@@ -117,8 +121,8 @@ def _decompressor(label: str):
     if label == _ZLIB:
         return zlib.decompressobj()
     if label == _GZIP:
-        # 16 + MAX_WBITS selects the gzip wrapper.
-        return zlib.decompressobj(16 + zlib.MAX_WBITS)
+        # The wrapper is read by `_Feed`: zlib refuses headers Python accepts.
+        return zlib.decompressobj(-zlib.MAX_WBITS)
     if label == _BZ2:
         return bz2.BZ2Decompressor()
     # FORMAT_AUTO reads both the `.xz` container and the older standalone
@@ -126,20 +130,149 @@ def _decompressor(label: str):
     return lzma.LZMADecompressor(format=lzma.FORMAT_AUTO)
 
 
+_NOT_ZERO = re.compile(rb"[^\x00]")
+
+# What a following stream of each codec opens with. Bytes that open like one and
+# can't be read are unread data; any other bytes there are stray.
+_FOLLOWING_MAGIC = {
+    _GZIP: (b"\x1f\x8b",),
+    _BZ2: (b"BZh",),
+    _XZ: (b"\xfd7zXZ\x00", b"\x5d\x00\x00"),
+    _LZMA: (b"\xfd7zXZ\x00", b"\x5d\x00\x00"),
+}
+
+
+# An `.lzma` header, the shortest stream there is, and enough of one to tell
+# whether it yields anything.
+_LZMA_HEADER_BYTES = 13
+_LZMA_EMPTY_BYTES = 18
+_LZMA_TRIAL_BYTES = 4096
+
+
+class _TooManyMembers(Exception):
+    pass
+
+
+class _Unreadable(Exception):
+    """A stream's wrapper is damaged."""
+
+
+def _gzip_data_offset(data: bytes, at: int) -> int:
+    """Where the deflate data starts in the gzip member at ``at``.
+
+    Reads the header as Python's `gzip` does: reserved flag bits and the header
+    checksum are ignored.
+    """
+    if data[at:at + 3] != b"\x1f\x8b\x08" or len(data) < at + 10:
+        raise _Unreadable
+    flags = data[at + 3]
+    at += 10
+    if flags & 0x04:  # FEXTRA
+        at += 2 + int.from_bytes(data[at:at + 2], "little")
+    for field in (0x08, 0x10):  # FNAME, FCOMMENT
+        if flags & field:
+            at = data.find(b"\x00", at) + 1
+            if not at:
+                raise _Unreadable
+    if flags & 0x02:  # FHCRC
+        at += 2
+    if at > len(data):
+        raise _Unreadable
+    return at
+
+
 class _Feed:
     """Runs a decompressor over ``data`` one bounded call at a time."""
 
     def __init__(self, label: str, data: bytes):
-        self.engine = _decompressor(label)
+        self.label = label
         self.data = data
-        self.at = 0
-        self.filled = False  # did the last call fill its output allowance?
+        self.members = 0
+        self._start(0)
+
+    def _start(self, at: int) -> None:
+        """Begin on the stream at ``at``."""
+        self.members += 1
+        self.produced = False  # has this stream yielded anything?
+        self.filled = False    # did the last call fill its output allowance?
+        self.ended = False     # has this stream's own end been checked?
+        self.crc = self.size = 0
+        # Only matters for a stream that yields nothing.
+        self.stray = self.members > 1 and not self._opens_like_a_stream(at)
+        self.engine = _decompressor(self.label)
+        self.at = at
+        if self.label == _GZIP:
+            self.at = _gzip_data_offset(self.data, at)
+
+    def _opens_like_a_stream(self, at: int) -> bool:
+        if self.label == _ZLIB:
+            return _looks_like_zlib(self.data[at:at + 2])
+        return self.data.startswith(_FOLLOWING_MAGIC[self.label], at)
+
+    @property
+    def complete(self) -> bool:
+        """Did every stream end, leaving only stray bytes if anything?"""
+        return self.ended or (self.stray and not self.produced)
+
+    def _end(self) -> None:
+        """The decompressor is done. Check what the codec keeps after the data."""
+        self.at -= len(self.engine.unused_data)
+        if self.label == _GZIP:
+            trailer = self.crc.to_bytes(4, "little") + (self.size & 0xFFFFFFFF).to_bytes(4, "little")
+            if self.data[self.at:self.at + 8] != trailer:
+                # A stream that opened is not stray, even if it was empty.
+                self.stray = False
+                raise _Unreadable
+            self.at += 8
+        self.ended = True
+
+    def next_member(self) -> bool:
+        """Start on the stream that follows the one just ended, if there is one.
+
+        Python's gzip, bz2 and lzma readers go on to it, so the pickle a loader
+        sees can span several. Zero padding between them is allowed.
+        """
+        rest = _NOT_ZERO.search(self.data, self.at)
+        if rest is None:
+            return False
+        at = rest.start()
+        if self.label == _ZLIB and self.data[at:at + 1] != b"\x78":
+            # zlib's header proves too little to tell a stream from stray bytes.
+            return False
+        if self.members >= MAX_MEMBERS:
+            raise _TooManyMembers
+        if self.label in (_XZ, _LZMA):
+            at = self._lzma_start(at)
+        self._start(at)
+        return True
+
+    def _lzma_start(self, not_zero: int) -> int:
+        """Where the stream that holds the first non-zero byte begins.
+
+        An `.lzma` header can open with zeros that look like padding: one byte
+        of properties, four of dictionary size and eight of length.
+        """
+        starts = range(max(self.at, not_zero - _LZMA_HEADER_BYTES + 1), not_zero)
+        # Python reads padding as empty streams of 18 zero bytes, so a start
+        # that many bytes on is the one it would reach.
+        for at in sorted(starts, key=lambda at: (at - self.at) % _LZMA_EMPTY_BYTES != 0):
+            engine = _decompressor(self.label)
+            try:
+                out = engine.decompress(self.data[at:at + _LZMA_TRIAL_BYTES], 1)
+            except Exception:
+                continue
+            if out or engine.eof:
+                return at
+        return not_zero
 
     def call(self, feed: int, take: int) -> bytes | None:
         """One call; None once there is nothing left to decompress."""
+        if self.engine.eof:
+            if not self.ended:
+                self._end()
+            if not self.next_member():
+                return None
         engine = self.engine
-        if engine.eof:
-            return None
         chunk = getattr(engine, "unconsumed_tail", b"")
         # Feed only when the engine has used what it was given and holds no
         # output back. bz2 and lzma say so; zlib shows it by its short output.
@@ -153,6 +286,10 @@ class _Feed:
             # Only zlib gets here: hand back the part of its tail not offered.
             self.at -= len(chunk) - feed
         self.filled = len(out) == take
+        self.produced = self.produced or bool(out)
+        if self.label == _GZIP:
+            self.crc = zlib.crc32(out, self.crc)
+            self.size += len(out)
         return out
 
 
@@ -178,24 +315,31 @@ def decompress(data: bytes, label: str, limit: int = DECOMPRESS_MAX_BYTES) -> Tu
     cap = limit + 1
     out = bytearray()
     calls: List[int] = []  # output allowance of each call that succeeded
-    feed = _Feed(label, data)
-    failed = False
+    complete = False
+    try:
+        feed = _Feed(label, data)
+    except _Unreadable:
+        return None, False
     try:
         while len(out) < cap:
             take = min(_TAKE_BYTES, cap - len(out))
             piece = feed.call(_FEED_BYTES, take)
             if piece is None:
+                complete = feed.complete
                 break
             calls.append(take)
             out += piece
+    except _TooManyMembers:
+        pass
     except Exception:
         # The call that fails takes its output with it, so get back to just
         # before it and go on a byte at a time.
-        failed = True
-        out += _before_failure(label, data, calls, cap - len(out))
+        lost = _before_failure(label, data, calls, cap - len(out))
+        out += lost
+        # Stray bytes after a stream that ended well are not damage to it.
+        complete = feed.stray and not feed.produced and not lost
 
-    complete = not failed and feed.engine.eof and len(out) <= limit
-    return bytes(out[:limit]) or None, complete
+    return bytes(out[:limit]) or None, complete and len(out) <= limit
 
 
 def _before_failure(label: str, data: bytes, calls: List[int], room: int) -> bytes:
