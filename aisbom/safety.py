@@ -372,9 +372,28 @@ def _is_path(name: str, protocol: int) -> bool:
     return protocol >= 4 and "." in name
 
 
+def _reaches_a_namespace(name: str, protocol: int) -> bool:
+    """True if an import hands over a namespace that holds the builtins.
+
+    `operator.getitem` on ``functools.__builtins__`` is `eval`, with no sink
+    named anywhere. A bare ``__dict__`` is left to `_is_module_dict`.
+    """
+    if not _is_path(name, protocol):
+        return name in ("__builtins__", "__globals__")
+    return not {"__builtins__", "__globals__", "__dict__"}.isdisjoint(name.split("."))
+
+
+def _is_module_dict(name: str) -> bool:
+    """True for a module's ``__dict__``, which dill writes to save one.
+
+    Getting anything out of it takes a call, so that is what decides.
+    """
+    return name == "__dict__"
+
+
 def _imports_a_sink(module: str, name: str, protocol: int) -> bool:
     """`is_dangerous_global`, for the name as written and as it is resolved."""
-    if is_dangerous_global(module, name):
+    if is_dangerous_global(module, name) or _reaches_a_namespace(name, protocol):
         return True
     if _is_path(name, protocol):
         # A path too long to judge in full is not a name any pickler writes.
@@ -598,9 +617,14 @@ def _scan_single_stream(data: bytes, start: int, strict_mode: bool, threats: Lis
     # counts, and ordinary picklers do not emit INST for these constructors.
     earlier_sink_name = None
 
+    module_dicts: List[str] = []
+    called = False
+
     def resolve(module, name):
         if not module or not name:
             return
+        if _is_module_dict(name):
+            module_dicts.append(module)
         if (module, name) not in DUAL_USE_CONSTRUCTORS:
             judge_import(module, name)
         if _dual_use_import(module, name, protocol):
@@ -628,6 +652,14 @@ def _scan_single_stream(data: bytes, start: int, strict_mode: bool, threats: Lis
         module, name = ctor
         label = f"{module}.{name}({argument!r})"
         return f"UNSAFE_IMPORT: {label}" if strict_mode else label
+
+    def settle():
+        settle_dual()
+        if called:
+            for module in module_dicts:
+                label = f"UNSAFE_IMPORT: {module}.__dict__" if strict_mode else f"{module}.__dict__"
+                if label not in threats:
+                    threats.append(label)
 
     def settle_dual():
         ctor, args = pending["ctor"], pending["args"]
@@ -723,6 +755,7 @@ def _scan_single_stream(data: bytes, start: int, strict_mode: bool, threats: Lis
                 else:
                     module, name = None, None
                 inst = opcode.name == "INST"
+                called = called or inst
                 # What INST leaves on the stack is an instance, not the import.
                 stack.step(effect, None if inst else (module, name))
                 if inst and module and _dual_use_import(module, name, protocol):
@@ -742,13 +775,14 @@ def _scan_single_stream(data: bytes, start: int, strict_mode: bool, threats: Lis
             elif kind == _OP_CALL:
                 # Not INST: it calls its own import, never one already on the
                 # stack, so settling here would discard arguments still to come.
+                called = True
                 used = stack.step(effect)
                 if opcode.name != "NEWOBJ_EX":
                     settle_dual()
                 judge_call(used)
 
             elif kind == _OP_STOP:
-                settle_dual()
+                settle()
                 # `pos` is an absolute offset into the buffer.
                 return pos + 1
 
@@ -756,10 +790,10 @@ def _scan_single_stream(data: bytes, start: int, strict_mode: bool, threats: Lis
                 stack.step(effect)
     except Exception:
         # Malformed downstream; keep whatever was found before the break.
-        settle_dual()
+        settle()
         return None
 
-    settle_dual()
+    settle()
     return None
 
 
@@ -857,6 +891,18 @@ _DOTTED_PUSH = re.compile(
     re.DOTALL,
 )
 
+# A namespace import, whose module can be any. Only looked for in bytes that are
+# not text: a list of attribute names spells these by accident.
+_NAMESPACE_IMPORT = re.compile(
+    rb"[ci](?=([A-Za-z_][A-Za-z0-9_.]{0,99}+)\n(__(?:builtins|globals|dict)__)\n)"
+)
+
+# The name flush against its STACK_GLOBAL, apart from its own memo opcode. Any
+# more slack would take a dict key and a global fetched from the memo for one.
+_NAMESPACE_PUSH = re.compile(
+    rb"(__(?:builtins|globals|dict)__)(?:'?\"?\n)?(?:\x94|q.|r.{4}|p[0-9]{1,5}\n)?\x93", re.DOTALL
+)
+
 # Where a push of a sink module could begin, in any of the spellings a
 # STACK_GLOBAL operand can have: SHORT_BINUNICODE, SHORT_BINSTRING, BINUNICODE,
 # BINSTRING, BINUNICODE8, UNICODE and STRING. The last two end at a newline
@@ -937,6 +983,29 @@ def _stack_global_at(data: bytes, at: int, paths: bool = False) -> Tuple[str, st
     return None
 
 
+def _is_text(data: bytes) -> bool:
+    try:
+        return data.isascii() or bool(data.decode("utf-8"))
+    except UnicodeDecodeError:
+        return False
+
+
+def _salvage_namespaces(data: bytes, start: int):
+    """Yield the namespace imports, for `salvage_globals`."""
+    if _is_text(data):
+        return
+    seen_to = start
+    for match in _NAMESPACE_IMPORT.finditer(data, start):
+        # A `c` or an `i` inside the module's own name opens nothing.
+        if match.start() < seen_to:
+            continue
+        seen_to = match.end(1)
+        yield match.group(1).decode("ascii"), match.group(2).decode("ascii")
+    for match in _NAMESPACE_PUSH.finditer(data, start):
+        # Which module it came from makes no difference, and isn't looked for.
+        yield "?", match.group(1).decode("ascii")
+
+
 def _salvage_paths(data: bytes, start: int):
     """Yield the sinks that dotted names lead to, for `salvage_globals`."""
     for match in _DOTTED_IMPORT.finditer(data, start):
@@ -989,6 +1058,11 @@ def salvage_globals(data: bytes, start: int = 0) -> List[Tuple[str, str]]:
             found[pair] = None
             if len(found) >= _SALVAGE_MAX_FINDINGS:
                 return list(found)
+
+    for pair in _salvage_namespaces(data, start):
+        found[pair] = None
+        if len(found) >= _SALVAGE_MAX_FINDINGS:
+            return list(found)
 
     for pair in _salvage_paths(data, paths_from):
         found[pair] = None
