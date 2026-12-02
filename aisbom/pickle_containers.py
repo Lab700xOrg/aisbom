@@ -24,7 +24,7 @@ import bz2
 import lzma
 import re
 import zlib
-from typing import Any, Dict, Tuple
+from typing import Any, Dict, List, Tuple
 
 # Fallback ceiling on any single decompressed payload: a compression bomb must
 # cost the same as a large ordinary file, not more. The decompressors below are
@@ -68,7 +68,7 @@ _MAGIC_SUPPORTED = (
     (b"\x1f\x8b", _GZIP),
     (b"BZh", _BZ2),
     (b"\xfd7zXZ\x00", _XZ),
-    (b"\x5d\x00\x00", _LZMA),
+    (b"\x5d\x00", _LZMA),  # what joblib looks for
 )
 
 
@@ -108,44 +108,259 @@ def detect_compression(head: bytes) -> Tuple[str | None, bool]:
     return None, False
 
 
+# Compressed streams read from one file. An empty one can take under 20 bytes, and
+# setting up a decompressor for each is the expensive part.
+MAX_MEMBERS = 4096
+
+# Step sizes for `decompress`: how much input is fed and output taken per call.
+_FEED_BYTES = 16 * 1024
+_TAKE_BYTES = 64 * 1024
+
+
+def _decompressor(label: str):
+    if label == _ZLIB:
+        return zlib.decompressobj()
+    if label == _GZIP:
+        # The wrapper is read by `_Feed`: zlib refuses headers Python accepts.
+        return zlib.decompressobj(-zlib.MAX_WBITS)
+    if label == _BZ2:
+        return bz2.BZ2Decompressor()
+    # FORMAT_AUTO reads both the `.xz` container and the older standalone
+    # `.lzma` framing joblib still emits.
+    return lzma.LZMADecompressor(format=lzma.FORMAT_AUTO)
+
+
+_NOT_ZERO = re.compile(rb"[^\x00]")
+
+# What a following stream of each codec opens with. Bytes that open like one and
+# can't be read are unread data; any other bytes there are stray.
+_FOLLOWING_MAGIC = {
+    _GZIP: (b"\x1f\x8b",),
+    _BZ2: (b"BZh",),
+    _XZ: (b"\xfd7zXZ\x00", b"\x5d\x00"),
+    _LZMA: (b"\xfd7zXZ\x00", b"\x5d\x00"),
+}
+
+
+# An `.lzma` header, the shortest stream there is, and enough of one to tell
+# whether it yields anything.
+_LZMA_HEADER_BYTES = 13
+_LZMA_EMPTY_BYTES = 18
+_LZMA_TRIAL_BYTES = 4096
+
+
+class _TooManyMembers(Exception):
+    pass
+
+
+class _Unreadable(Exception):
+    """A stream's wrapper is damaged."""
+
+
+def _gzip_data_offset(data: bytes, at: int) -> int:
+    """Where the deflate data starts in the gzip member at ``at``.
+
+    Reads the header as Python's `gzip` does: reserved flag bits and the header
+    checksum are ignored.
+    """
+    if data[at:at + 3] != b"\x1f\x8b\x08" or len(data) < at + 10:
+        raise _Unreadable
+    flags = data[at + 3]
+    at += 10
+    if flags & 0x04:  # FEXTRA
+        at += 2 + int.from_bytes(data[at:at + 2], "little")
+    for field in (0x08, 0x10):  # FNAME, FCOMMENT
+        if flags & field:
+            at = data.find(b"\x00", at) + 1
+            if not at:
+                raise _Unreadable
+    if flags & 0x02:  # FHCRC
+        at += 2
+    if at > len(data):
+        raise _Unreadable
+    return at
+
+
+class _Feed:
+    """Runs a decompressor over ``data`` one bounded call at a time."""
+
+    def __init__(self, label: str, data: bytes):
+        self.label = label
+        self.data = data
+        self.members = 0
+        self._start(0)
+
+    def _start(self, at: int) -> None:
+        """Begin on the stream at ``at``."""
+        self.members += 1
+        self.produced = False  # has this stream yielded anything?
+        self.filled = False    # did the last call fill its output allowance?
+        self.ended = False     # has this stream's own end been checked?
+        self.crc = self.size = 0
+        # Only matters for a stream that yields nothing.
+        self.stray = self.members > 1 and not self._opens_like_a_stream(at)
+        self.engine = _decompressor(self.label)
+        self.at = at
+        if self.label == _GZIP:
+            self.at = _gzip_data_offset(self.data, at)
+
+    def _opens_like_a_stream(self, at: int) -> bool:
+        if self.label == _ZLIB:
+            return _looks_like_zlib(self.data[at:at + 2])
+        return self.data.startswith(_FOLLOWING_MAGIC[self.label], at)
+
+    @property
+    def complete(self) -> bool:
+        """Did every stream end, leaving only stray bytes if anything?"""
+        return self.ended or (self.stray and not self.produced)
+
+    def _end(self) -> None:
+        """The decompressor is done. Check what the codec keeps after the data."""
+        self.at -= len(self.engine.unused_data)
+        if self.label == _GZIP:
+            trailer = self.crc.to_bytes(4, "little") + (self.size & 0xFFFFFFFF).to_bytes(4, "little")
+            if self.data[self.at:self.at + 8] != trailer:
+                # A stream that opened is not stray, even if it was empty.
+                self.stray = False
+                raise _Unreadable
+            self.at += 8
+        self.ended = True
+
+    def next_member(self) -> bool:
+        """Start on the stream that follows the one just ended, if there is one.
+
+        Python's gzip, bz2 and lzma readers go on to it, so the pickle a loader
+        sees can span several. Zero padding between them is allowed.
+        """
+        rest = _NOT_ZERO.search(self.data, self.at)
+        if rest is None:
+            return False
+        at = rest.start()
+        if self.label == _ZLIB and self.data[at:at + 1] != b"\x78":
+            # zlib's header proves too little to tell a stream from stray bytes.
+            return False
+        if self.members >= MAX_MEMBERS:
+            raise _TooManyMembers
+        if self.label in (_XZ, _LZMA):
+            at = self._lzma_start(at)
+        self._start(at)
+        return True
+
+    def _lzma_start(self, not_zero: int) -> int:
+        """Where the stream that holds the first non-zero byte begins.
+
+        An `.lzma` header can open with zeros that look like padding: one byte
+        of properties, four of dictionary size and eight of length.
+        """
+        starts = range(max(self.at, not_zero - _LZMA_HEADER_BYTES + 1), not_zero)
+        # Python reads padding as empty streams of 18 zero bytes, so a start
+        # that many bytes on is the one it would reach.
+        for at in sorted(starts, key=lambda at: (at - self.at) % _LZMA_EMPTY_BYTES != 0):
+            engine = _decompressor(self.label)
+            try:
+                out = engine.decompress(self.data[at:at + _LZMA_TRIAL_BYTES], 1)
+            except Exception:
+                continue
+            if out or engine.eof:
+                return at
+        return not_zero
+
+    def call(self, feed: int, take: int) -> bytes | None:
+        """One call; None once there is nothing left to decompress."""
+        if self.engine.eof:
+            if not self.ended:
+                self._end()
+            if not self.next_member():
+                return None
+        engine = self.engine
+        chunk = getattr(engine, "unconsumed_tail", b"")
+        # Feed only when the engine has used what it was given and holds no
+        # output back. bz2 and lzma say so; zlib shows it by its short output.
+        if not chunk and getattr(engine, "needs_input", not self.filled):
+            chunk = self.data[self.at:self.at + feed]
+            if not chunk:
+                return None
+            self.at += len(chunk)
+        out = engine.decompress(chunk[:feed], take)
+        if len(chunk) > feed:
+            # Only zlib gets here: hand back the part of its tail not offered.
+            self.at -= len(chunk) - feed
+        self.filled = len(out) == take
+        self.produced = self.produced or bool(out)
+        if self.label == _GZIP:
+            self.crc = zlib.crc32(out, self.crc)
+            self.size += len(out)
+        return out
+
+
 def decompress(data: bytes, label: str, limit: int = DECOMPRESS_MAX_BYTES) -> Tuple[bytes | None, bool]:
     """Inflate ``data`` with the named codec; return ``(payload, complete)``.
 
     ``complete`` is False when the decompressor stopped before the end of the
-    stream — because it hit ``limit``, or because the compressed data itself was
-    cut short. That distinction has to reach the caller. A payload placed after
-    a large compressible value would otherwise sit in the part we never expanded
-    while the prefix scanned clean, and a cap nobody reports is somewhere to hide
-    a payload rather than a safety measure.
+    stream — because it hit ``limit``, because the compressed data itself was
+    cut short, or because it failed. That distinction has to reach the caller. A
+    payload placed after a large compressible value would otherwise sit in the
+    part we never expanded while the prefix scanned clean, and a cap nobody
+    reports is somewhere to hide a payload rather than a safety measure.
 
-    Returns whatever was recovered before an error when a stream is corrupt — a
-    damaged tail must not discard the front, the same reasoning that makes a
-    broken zip member worth reading anyway. ``(None, False)`` means nothing at
-    all could be read.
+    Returns whatever was recovered before an error. A loader reads the stream as
+    it inflates, so it can act on the front of it before a bad checksum at the
+    end is noticed. ``(None, False)`` means nothing at all could be read.
     """
-    if not data:
+    if not data or limit <= 0 or label not in SUPPORTED_COMPRESSION:
+        return None, False
+
+    # One byte past the limit is asked for, which tells a stream that ends
+    # exactly there from one that goes on.
+    cap = limit + 1
+    out = bytearray()
+    calls: List[int] = []  # output allowance of each call that succeeded
+    complete = False
+    try:
+        feed = _Feed(label, data)
+    except _Unreadable:
         return None, False
     try:
-        if label == _ZLIB:
-            engine = zlib.decompressobj()
-        elif label == _GZIP:
-            # 16 + MAX_WBITS selects the gzip wrapper.
-            engine = zlib.decompressobj(16 + zlib.MAX_WBITS)
-        elif label == _BZ2:
-            engine = bz2.BZ2Decompressor()
-        elif label in (_LZMA, _XZ):
-            # FORMAT_AUTO reads both the `.xz` container and the older
-            # standalone `.lzma` framing joblib still emits.
-            engine = lzma.LZMADecompressor(format=lzma.FORMAT_AUTO)
-        else:
-            return None, False
-
-        out = engine.decompress(data, limit)
-        # Every one of these decompressors exposes `eof`, which is True only
-        # once the stream's own end marker has been consumed.
-        return (out or None), bool(getattr(engine, "eof", False))
+        while len(out) < cap:
+            take = min(_TAKE_BYTES, cap - len(out))
+            piece = feed.call(_FEED_BYTES, take)
+            if piece is None:
+                complete = feed.complete
+                break
+            calls.append(take)
+            out += piece
+    except _TooManyMembers:
+        pass
     except Exception:
-        return None, False
+        # The call that fails takes its output with it, so get back to just
+        # before it and go on a byte at a time.
+        lost = _before_failure(label, data, calls, cap - len(out))
+        out += lost
+        # Stray bytes after a stream that ended well are not damage to it.
+        complete = feed.stray and not feed.produced and not lost
+
+    return bytes(out[:limit]) or None, complete and len(out) <= limit
+
+
+def _before_failure(label: str, data: bytes, calls: List[int], room: int) -> bytes:
+    """What the decompressor yields between ``calls`` and its failure.
+
+    At most the last byte is missing: bz2 and lzma can check a block in the call
+    that yields it. No import fits in one byte, and a pickle's last is STOP.
+    """
+    feed = _Feed(label, data)
+    out = bytearray()
+    try:
+        for take in calls:
+            feed.call(_FEED_BYTES, take)
+        while len(out) < room:
+            piece = feed.call(1, 1)
+            if piece is None:
+                break
+            out += piece
+    except Exception:
+        pass
+    return bytes(out)
 
 
 def unwrap_zfile(data: bytes, limit: int = DECOMPRESS_MAX_BYTES) -> Tuple[bytes | None, bool]:
@@ -162,6 +377,54 @@ def unwrap_zfile(data: bytes, limit: int = DECOMPRESS_MAX_BYTES) -> Tuple[bytes 
     match = re.match(rb"\s*([0-9]+)\s*", body[:32])
     start = match.end() if match else 0
     return decompress(body[start:], _ZLIB, limit)
+
+
+def _is_lzma_header(head: bytes) -> bool:
+    """True for a header `lzma` would take for an `.lzma` stream.
+
+    There is no magic number. These are liblzma's own checks: properties in
+    range, a dictionary of 2^n or 2^n + 2^(n-1) bytes, and a length that is
+    unknown or under 256 GiB.
+    """
+    if len(head) < _LZMA_HEADER_BYTES or head[0] >= 225:
+        return False
+    lc, lp = head[0] % 9, head[0] // 9 % 5
+    if lc + lp > 4:
+        return False
+    size = int.from_bytes(head[5:13], "little")
+    if size != (1 << 64) - 1 and size >= 1 << 38:
+        return False
+    dictionary = int.from_bytes(head[1:5], "little")
+    if dictionary in (0, 0xFFFFFFFF):
+        return True
+    bits = bin(dictionary)[2:].rstrip("0")
+    return bits in ("1", "11")
+
+
+def _lzma_by_header(data: bytes, limit: int) -> Tuple[bytes | None, bool]:
+    """Inflate ``data`` if it is an `.lzma` file with an unusual header.
+
+    Plenty of other files pass the header check, and some inflate to noise, so
+    a payload from here says nothing about what the file was meant to be.
+    """
+    if not _is_lzma_header(data[:_LZMA_HEADER_BYTES]):
+        return None, False
+    return decompress(data, _LZMA, limit)
+
+
+def claim_is_ambiguous(data: bytes, label: str | None) -> bool:
+    """True if bytes that match ``label`` could equally be a bare pickle.
+
+    zlib has no magic number, so its two-byte test also passes for a protocol-0
+    pickle opening `(S`, and a file can be built that is valid as both. Every
+    zlib stream joblib writes uses the full 32K window and so begins 0x78, which
+    is not a pickle opcode; the other window sizes get the second look. The
+    remaining formats either start with a byte no pickle can start with or have
+    a magic long enough that the codec opening is proof.
+    """
+    if label == _LZMA:
+        return not data.startswith((b"\x5d\x00", b"\xfd7zXZ"))
+    return label == _ZLIB and not data.startswith(b"\x78")
 
 
 def describe_container(data: bytes, limit: int = DECOMPRESS_MAX_BYTES) -> Dict[str, Any]:
@@ -186,6 +449,9 @@ def describe_container(data: bytes, limit: int = DECOMPRESS_MAX_BYTES) -> Dict[s
 
     label, readable = detect_compression(data[:16])
     if label is None:
+        payload, complete = _lzma_by_header(data, limit)
+        if payload is not None:
+            result.update(compression=_LZMA, payload=payload, truncated=not complete)
         return result
 
     result["compression"] = label

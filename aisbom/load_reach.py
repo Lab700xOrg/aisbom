@@ -279,6 +279,9 @@ _RUNNABLE_MAGICS = (
     b"#!",
 )
 
+# How much of an `.lzma` stream with no telling prefix is inflated to judge it.
+_MAX_INFLATED = 1024 * 1024
+
 _PROTOCOL_HEADER = re.compile(rb"\x80[\x02-\x05]")
 
 # GLOBAL or INST spelled out anywhere. Protocols 0 and 1 have no header to
@@ -290,7 +293,12 @@ _SPELLED_IMPORT = re.compile(
 
 # STACK_GLOBAL fed by two string literals, with room for memo opcodes between.
 # The lengths are not checked: a near miss only keeps the stricter rating.
-_STRING_PUSH = rb"(?:[\x8cU].|[XT].\x00\x00\x00)[A-Za-z_][A-Za-z0-9_.]{1,255}.{0,6}?"
+# STRING and UNICODE end at a newline and may spell any character as an escape.
+_STRING_PUSH = (
+    rb"(?:(?:[\x8cU].|[XT].\x00\x00\x00|\x8d.\x00{7})[A-Za-z_][A-Za-z0-9_.]{1,255}"
+    rb"|V[A-Za-z_\\][A-Za-z0-9_.\\{}]{1,255}+\n"
+    rb"|S['\"][A-Za-z_\\][A-Za-z0-9_.\\{}]{1,255}+['\"]\n).{0,6}?"
+)
 _SPELLED_STACK_GLOBAL = re.compile(_STRING_PUSH + _STRING_PUSH + rb"\x93", re.DOTALL)
 
 
@@ -312,6 +320,17 @@ def cannot_run_on_load(data: bytes, complete: bool = True) -> bool:
     also counts, since some loaders seek before they read. False means "not
     shown", not "dangerous".
     """
+    inflated, _ = pc._lzma_by_header(data, _MAX_INFLATED)
+    if inflated is not None:
+        # A loader gets nothing past the point where a stream is damaged, so
+        # what came out is all there is unless it stopped at the limit.
+        if not _is_inert(inflated, complete and len(inflated) < _MAX_INFLATED):
+            return False
+    return _is_inert(data, complete)
+
+
+def _is_inert(data: bytes, complete: bool) -> bool:
+    """`cannot_run_on_load`, for bytes whose wrapper has been dealt with."""
     if data.startswith(_RUNNABLE_MAGICS) or _starts_like_tar(data):
         return False
     # The header alone decides. Inflating to check would miss a stream that
