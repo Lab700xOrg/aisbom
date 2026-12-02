@@ -493,11 +493,18 @@ class _Computed:
 
 _COMPUTED = _Computed()
 
+# Shared by every EMPTY_TUPLE: nothing ever changes an empty tuple.
+_EMPTY_TUPLE = _Opaque(items=())
+
 # The longest tuple whose values are kept: a call's arguments, and the
 # four-field state Python writes for a `functools.partial`.
 _KEPT_TUPLE = 4
 
 _PARTIAL = ("functools", "partial")
+
+# Arguments kept for a partial that wraps a constructor worth judging. A real
+# one holds one or two; past this, a call through it is reported unexamined.
+_KEPT_PARTIAL_ARGS = 8
 
 # `getattr` on an import is judged as the dotted import it amounts to, which is
 # how protocol 4 and later resolve names.
@@ -615,7 +622,10 @@ class _PickleStack:
             result = _Opaque(import_=import_)
         elif kind == _OP_TUPLE:
             sink = _sink_inside(used)
-            items = tuple(used) if len(used) <= _KEPT_TUPLE else None
+            # A tuple of values all unknown says nothing about a call, and is
+            # what filler is made of, so it is not kept.
+            items = (tuple(used) if len(used) <= _KEPT_TUPLE
+                     and any(value is not None for value in used) else None)
             if sink is not None or items is not None:
                 result = _Opaque(sink=sink, items=items)
         values.append(result)
@@ -807,6 +817,20 @@ def _scan_single_stream(data: bytes, start: int, strict_mode: bool, threats: Lis
             add(dual_label(constructor, sink))
         return _COMPUTED
 
+    def partial_of(inner, given):
+        """The ``wraps`` of a partial around ``inner``, given ``given`` arguments.
+
+        A partial of nothing that matters keeps no arguments at all. Otherwise
+        they are kept up to a limit, past which they are None: "not tracked".
+        Without the limit, nested partials copy a longer tuple at every level.
+        """
+        if inner is None or inner[0] is None:
+            return (None, ())
+        constructor, before = inner
+        if before is None or given is None or len(before) + len(given) > _KEPT_PARTIAL_ARGS:
+            return (constructor, None)
+        return (constructor, before + tuple(given))
+
     def call_result(op_name, used):
         """Judge a call and return what the simulated stack holds after it."""
         target = used[0] if used else None
@@ -814,41 +838,48 @@ def _scan_single_stream(data: bytes, start: int, strict_mode: bool, threats: Lis
         if isinstance(target, _Opaque):
             if target.import_ == _PARTIAL:
                 if isinstance(args, list) and args:
-                    inner = wrapped(args[0])
-                    if inner is None:
-                        return _Opaque(wraps=(None, ()))
-                    constructor, before = inner
-                    return _Opaque(wraps=(constructor, before + tuple(args[1:])))
+                    return _Opaque(wraps=partial_of(wrapped(args[0]), args[1:]))
                 return _Opaque(wraps=(None, ()))
             if target.wraps is not None:
                 constructor, before = target.wraps
-                if constructor is not None:
-                    return judge_arguments(
-                        constructor, args if args is _COMPUTED or args is None
-                        else list(before) + args,
-                    )
-            else:
-                inner = wrapped(target)
-                if inner is not None:
-                    return judge_arguments(inner[0], args)
+                if constructor is None:
+                    return _COMPUTED
+                if before is None:
+                    # Too many arguments were kept to say what this call does.
+                    add(PICKLE_SCAN_INCOMPLETE)
+                    return _COMPUTED
+                return judge_arguments(
+                    constructor, args if args is _COMPUTED or args is None
+                    else list(before) + args,
+                )
+            inner = wrapped(target)
+            if inner is not None:
+                return judge_arguments(inner[0], args)
         return _COMPUTED
 
     def rebuild(used):
-        """BUILD: Python restores a partial's function and arguments this way."""
+        """BUILD: Python restores a partial's function and arguments this way.
+
+        The tracked partial is changed in place, as the real one is: a copy in
+        the memo, fetched later, has to see the restored state too.
+        """
         target = used[0] if used else None
         state = used[1] if len(used) > 1 else None
         if (not isinstance(target, _Opaque) or target.wraps is None
                 or not isinstance(state, _Opaque) or not state.items):
             return target
         inner = wrapped(state.items[0])
-        if inner is None:
-            return _Opaque(wraps=(None, ()))
         given = state.items[1] if len(state.items) > 1 else None
         if given is _COMPUTED:
-            return _Opaque(wraps=(inner[0], (_COMPUTED,)))
-        if isinstance(given, _Opaque) and given.items is not None:
-            return _Opaque(wraps=(inner[0], inner[1] + given.items))
-        return _Opaque(wraps=(inner[0], inner[1]))
+            target.wraps = partial_of(inner, (_COMPUTED,))
+        elif isinstance(given, _Opaque) and given.items is not None:
+            target.wraps = partial_of(inner, given.items)
+        elif given is None or given == ():
+            target.wraps = partial_of(inner, ())
+        else:
+            # Arguments of a shape not tracked, such as a long tuple.
+            target.wraps = partial_of(inner, None)
+        return target
 
     kinds = _opcode_kinds()
     values, marks, memo = stack.values, stack.marks, stack.memo
@@ -874,7 +905,8 @@ def _scan_single_stream(data: bytes, start: int, strict_mode: bool, threats: Lis
                         pending["args"].append(pushed)
 
             elif kind == _OP_PUSH:
-                values.append(None)
+                # An empty tuple is a call's whole argument list: known, and empty.
+                values.append(_EMPTY_TUPLE if opcode.name == "EMPTY_TUPLE" else None)
             elif kind == _OP_MARK:
                 marks.append(len(values))
             elif kind == _OP_DUP:

@@ -217,3 +217,58 @@ def test_a_wrapped_call_with_a_computed_name_is_unresolved(strict):
 def test_ordinary_partials_stay_clean(value, protocol, strict):
     threats = scan_pickle_stream(pickle.dumps(value, protocol), strict)
     assert (new_kinds(threats) if strict else threats) == []
+
+
+# --- partial state kept in step with the memo, and bounded ------------------
+
+def _memoized_partial_then_build(name):
+    """partial(getattr) memoized, restored by BUILD, then fetched and called."""
+    return (b"\x80\x02cfunctools\npartial\ncbuiltins\ngetattr\n\x85Rq\x01"
+            b"(cbuiltins\ngetattr\n" + OS + b"U" + bytes([len(name)]) + name + b"\x86}Ntb0"
+            b"h\x01)R")
+
+
+@BOTH_MODES
+def test_build_updates_a_partial_also_held_in_the_memo(strict):
+    stream = _memoized_partial_then_build(b"system") + CALL
+    assert labelled("posixpath.os.system", strict) in scan_pickle_stream(stream, strict)
+
+
+def test_the_memo_and_build_stream_really_reaches_the_attribute():
+    """Harmless twin of the stream above, loaded with Python's own pickle."""
+    import os
+
+    assert pickle.loads(_memoized_partial_then_build(b"getcwd") + b")R.") == os.getcwd()
+
+
+def _nested_partials(depth):
+    """partial(partial(...(methodcaller), None)...), each level kept in the memo."""
+    out = [b"\x80\x02cfunctools\npartial\nq\x00coperator\nmethodcaller\n\x85Rr\x01\x00\x00\x00"]
+    for level in range(1, depth):
+        out.append(b"h\x00j" + level.to_bytes(4, "little") + b"N\x86Rr"
+                   + (level + 1).to_bytes(4, "little"))
+    return b"".join(out)
+
+
+def test_nested_partials_cost_stays_bounded():
+    import time
+    import tracemalloc
+
+    stream = _nested_partials(4000) + b"(" + OS + b"tR."
+    tracemalloc.start()
+    started = time.process_time()
+    threats = scan_pickle_stream(stream)
+    elapsed = time.process_time() - started
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    assert peak < 8_000_000
+    assert elapsed < 5
+    # Past the limit the call is reported as unexamined, not passed as clean.
+    assert "PICKLE_SCAN_INCOMPLETE" in threats
+
+
+@BOTH_MODES
+def test_a_shallow_nest_of_partials_is_still_judged(strict):
+    stream = (b"cfunctools\npartial\n(cfunctools\npartial\n(coperator\nmethodcaller\ntR"
+              b"tR(S'system'\ntR(" + OS + b"tR.")
+    assert labelled("operator.methodcaller('system')", strict) in scan_pickle_stream(stream, strict)

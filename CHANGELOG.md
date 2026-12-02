@@ -39,7 +39,7 @@
   - An import whose module or name is the result of a call made during the load, such as a string decoded with `codecs`, is reported as `UNRESOLVED_IMPORT`. So is such a name handed to `getattr`, `operator.methodcaller` or `operator.attrgetter`.
   - `functools.partial` around `methodcaller`, `attrgetter` or `getattr` is judged by the arguments it is given, including those added when it is called and those Python restores when it unpickles a partial.
 
-  The ordinary large pickles we timed take up to about 8% longer to read.
+  The ordinary large pickles we timed take up to about 11% longer to read.
 
 - **Every compressed stream in a file is now read.** Python's gzip, bzip2 and LZMA readers join streams that follow one another. The scanner read the first and treated the file as fully scanned, so a payload in a later one was missed. Gzip headers that Python accepts and zlib refuses are read too. A file with more than 4,096 streams, or with data that opens like another stream and can't be read, is marked incomplete.
 
