@@ -120,6 +120,15 @@ DUAL_USE_CONSTRUCTORS = {
     ("_operator", "attrgetter"),
 }
 
+# `getattr(obj, name)` fetches an attribute by a name given as a string, as
+# `attrgetter` does, but the name is its second argument. Python writes it for
+# every pickled bound method, so it is judged by that name, never listed as a
+# sink. Both spellings: protocols below 3 write `__builtin__`.
+ATTRIBUTE_GETTERS = {
+    ("builtins", "getattr"),
+    ("__builtin__", "getattr"),
+}
+
 # Introspection primitives that make an attribute fetch an escape chain.
 _ESCAPE_ATTRIBUTE_NAMES = {
     "__class__", "__bases__", "__base__", "__mro__", "__subclasses__",
@@ -313,6 +322,11 @@ PICKLE_MAX_STREAMS = 50_000
 # result carrying this as "not fully scanned" rather than as a clean bill.
 PICKLE_SCAN_INCOMPLETE = "PICKLE_SCAN_INCOMPLETE"
 
+# Reported when an import's module or name, or the name handed to `getattr` or
+# a dual-use constructor, is the result of a call made during the load. No
+# ordinary pickler writes one: names are spelled out, or fetched from the memo.
+UNRESOLVED_IMPORT = "UNRESOLVED_IMPORT"
+
 
 def _resolved_import(module: str, name: str, protocol: int) -> Tuple[str, str]:
     """The import the unpickler makes when a pickle names ``module.name``.
@@ -456,14 +470,46 @@ class _Opaque:
 
     ``import_`` is the ``(module, name)`` it was imported by. ``sink`` is the
     first sink-shaped string in it, settled when the value is built so that a
-    deeply shared tuple is never walked.
+    deeply shared tuple is never walked. ``items`` holds a short tuple's own
+    values, which is all a call's arguments need. ``wraps`` is set on a
+    `functools.partial`: the constructor it wraps, or None, and the arguments
+    given so far.
     """
 
-    __slots__ = ("import_", "sink")
+    __slots__ = ("import_", "sink", "items", "wraps")
 
-    def __init__(self, import_=None, sink=None):
+    def __init__(self, import_=None, sink=None, items=None, wraps=None):
         self.import_ = import_
         self.sink = sink
+        self.items = items
+        self.wraps = wraps
+
+
+class _Computed:
+    """A value made by a call during the load, so what it holds is unknown."""
+
+    __slots__ = ()
+
+
+_COMPUTED = _Computed()
+
+# The longest tuple whose values are kept: a call's arguments, and the
+# four-field state Python writes for a `functools.partial`.
+_KEPT_TUPLE = 4
+
+_PARTIAL = ("functools", "partial")
+
+# `getattr` on an import is judged as the dotted import it amounts to, which is
+# how protocol 4 and later resolve names.
+_PATH_PROTOCOL = 4
+
+# Names that reach a namespace or a class's internals, whatever `getattr` is
+# given. The escape names left out are what Python writes when it pickles a
+# class's own functions below protocol 4 (`getattr(Cls, "__init__")`), and
+# reach nothing further without another lookup that is judged in its turn.
+_GETATTR_WALKS = frozenset(_ESCAPE_ATTRIBUTE_NAMES - {
+    "__init__", "__reduce__", "__getattribute__", "__func__", "__self__", "__module__",
+})
 
 
 def _sink_inside(values) -> Optional[str]:
@@ -569,8 +615,9 @@ class _PickleStack:
             result = _Opaque(import_=import_)
         elif kind == _OP_TUPLE:
             sink = _sink_inside(used)
-            if sink is not None:
-                result = _Opaque(sink=sink)
+            items = tuple(used) if len(used) <= _KEPT_TUPLE else None
+            if sink is not None or items is not None:
+                result = _Opaque(sink=sink, items=items)
         values.append(result)
         return used
 
@@ -641,17 +688,21 @@ def _scan_single_stream(data: bytes, start: int, strict_mode: bool, threats: Lis
             pending["ctor"] = (module, name)
             pending["args"] = []
 
-    def judge_import(module, name):
+    def judge_import(module, name, protocol_used=None):
         # Reported as the file spells it, judged also by what it becomes.
+        used_protocol = protocol if protocol_used is None else protocol_used
+        # An import spelled in the file is recorded each time, as it always
+        # was; a path built by `getattr` only once.
+        record = threats.append if protocol_used is None else add
         if strict_mode:
             # The allowlist is applied to the spelling only: it accepts
             # `itertools.imap`, and what that becomes (`map`) is no sink.
             if (not _is_safe_import(module, name)
-                    or _imports_a_sink(module, name, protocol)
-                    or (_is_path(name, protocol) and _path_leaves_the_allowlist(name))):
-                threats.append(f"UNSAFE_IMPORT: {module}.{name}")
-        elif _imports_a_sink(module, name, protocol):
-            threats.append(f"{module}.{name}")
+                    or _imports_a_sink(module, name, used_protocol)
+                    or (_is_path(name, used_protocol) and _path_leaves_the_allowlist(name))):
+                record(f"UNSAFE_IMPORT: {module}.{name}")
+        elif _imports_a_sink(module, name, used_protocol):
+            record(f"{module}.{name}")
 
     def dual_label(ctor, argument):
         module, name = ctor
@@ -684,9 +735,120 @@ def _scan_single_stream(data: bytes, start: int, strict_mode: bool, threats: Lis
             return
         sink = _sink_inside(used[1:])
         if sink is not None:
-            label = dual_label(called.import_, sink)
-            if label not in threats:
-                threats.append(label)
+            add(dual_label(called.import_, sink))
+
+    def add(label):
+        if label not in threats:
+            threats.append(label)
+
+    def arguments(op_name, used):
+        """The positional arguments a call passes: a list, `_COMPUTED`, or None."""
+        if op_name in ("OBJ", "INST"):
+            return list(used[1:])
+        given = used[1] if len(used) > 1 else None
+        if given is _COMPUTED:
+            return _COMPUTED
+        if isinstance(given, _Opaque) and given.items is not None:
+            return list(given.items)
+        return None
+
+    def wrapped(target):
+        """``(constructor, arguments so far)`` for what a partial may wrap, or None."""
+        if not isinstance(target, _Opaque):
+            return None
+        if target.wraps is not None:
+            return target.wraps
+        imported = target.import_
+        if imported is None or not all(imported):
+            return None
+        if imported in ATTRIBUTE_GETTERS or _dual_use_import(*imported, protocol):
+            return imported, ()
+        return None
+
+    def judge_getattr(constructor, args):
+        """Judge ``getattr(obj, name)``; return what the call leaves on the stack.
+
+        On something imported, the result is the dotted import it amounts to,
+        judged as a protocol 4 path is: ``getattr(posixpath.os, "system")`` is
+        ``posixpath.os.system``. The value stays an import, so a second
+        `getattr` on it is judged the same way. On anything else, which is
+        what Python writes for every bound method, only a name that reaches a
+        namespace or a class's internals counts.
+        """
+        target = args[0] if args else None
+        name = args[1] if len(args) > 1 else None
+        if name is _COMPUTED:
+            add(UNRESOLVED_IMPORT)
+            return _COMPUTED
+        if not isinstance(name, str) or not name:
+            return _COMPUTED
+        if name in _GETATTR_WALKS:
+            add(dual_label(constructor, name))
+        imported = target.import_ if isinstance(target, _Opaque) else None
+        if imported and all(imported):
+            path = (imported[0], f"{imported[1]}.{name}")
+            judge_import(*path, protocol_used=_PATH_PROTOCOL)
+            return _Opaque(import_=path)
+        return _COMPUTED
+
+    def judge_arguments(constructor, args):
+        """Judge a call of `getattr` or a dual-use constructor; return its result."""
+        if args is _COMPUTED:
+            add(UNRESOLVED_IMPORT)
+            return _COMPUTED
+        if args is None:
+            return _COMPUTED
+        if constructor in ATTRIBUTE_GETTERS:
+            return judge_getattr(constructor, args)
+        if args and args[0] is _COMPUTED:
+            add(UNRESOLVED_IMPORT)
+        sink = _sink_inside(args)
+        if sink is not None:
+            add(dual_label(constructor, sink))
+        return _COMPUTED
+
+    def call_result(op_name, used):
+        """Judge a call and return what the simulated stack holds after it."""
+        target = used[0] if used else None
+        args = arguments(op_name, used)
+        if isinstance(target, _Opaque):
+            if target.import_ == _PARTIAL:
+                if isinstance(args, list) and args:
+                    inner = wrapped(args[0])
+                    if inner is None:
+                        return _Opaque(wraps=(None, ()))
+                    constructor, before = inner
+                    return _Opaque(wraps=(constructor, before + tuple(args[1:])))
+                return _Opaque(wraps=(None, ()))
+            if target.wraps is not None:
+                constructor, before = target.wraps
+                if constructor is not None:
+                    return judge_arguments(
+                        constructor, args if args is _COMPUTED or args is None
+                        else list(before) + args,
+                    )
+            else:
+                inner = wrapped(target)
+                if inner is not None:
+                    return judge_arguments(inner[0], args)
+        return _COMPUTED
+
+    def rebuild(used):
+        """BUILD: Python restores a partial's function and arguments this way."""
+        target = used[0] if used else None
+        state = used[1] if len(used) > 1 else None
+        if (not isinstance(target, _Opaque) or target.wraps is None
+                or not isinstance(state, _Opaque) or not state.items):
+            return target
+        inner = wrapped(state.items[0])
+        if inner is None:
+            return _Opaque(wraps=(None, ()))
+        given = state.items[1] if len(state.items) > 1 else None
+        if given is _COMPUTED:
+            return _Opaque(wraps=(inner[0], (_COMPUTED,)))
+        if isinstance(given, _Opaque) and given.items is not None:
+            return _Opaque(wraps=(inner[0], inner[1] + given.items))
+        return _Opaque(wraps=(inner[0], inner[1]))
 
     kinds = _opcode_kinds()
     values, marks, memo = stack.values, stack.marks, stack.memo
@@ -729,6 +891,12 @@ def _scan_single_stream(data: bytes, start: int, strict_mode: bool, threats: Lis
                 protocol = arg
 
             elif kind == _OP_STACK_GLOBAL:
+                # An operand made by a call can be any string, and no pickler
+                # writes one. Anything else that is not a string makes every
+                # unpickler refuse the import, and so does a short stack.
+                if (len(values) - (marks[-1] if marks else 0) >= 2
+                        and (values[-1] is _COMPUTED or values[-2] is _COMPUTED)):
+                    add(UNRESOLVED_IMPORT)
                 if not recent and (not values or (values[-1] is None and len(values) == 1)):
                     # Nothing to import. Such runs are cheap filler.
                     values[:] = (None,)
@@ -762,12 +930,12 @@ def _scan_single_stream(data: bytes, start: int, strict_mode: bool, threats: Lis
                 inst = opcode.name == "INST"
                 called = called or inst
                 # What INST leaves on the stack is an instance, not the import.
-                stack.step(effect, None if inst else (module, name))
+                used = stack.step(effect, None if inst else (module, name))
                 if inst and module and _dual_use_import(module, name, protocol):
                     if (module, name) not in DUAL_USE_CONSTRUCTORS:
                         judge_import(module, name)
                     if earlier_sink_name is not None:
-                        threats.append(dual_label((module, name), earlier_sink_name))
+                        add(dual_label((module, name), earlier_sink_name))
                 elif not (strict_mode and inst and module == "mport" and " " in name):
                     # (Excluded: `import x` lines, which spell INST in a `.pth`
                     # path configuration. No real module is called `mport x`,
@@ -776,6 +944,11 @@ def _scan_single_stream(data: bytes, start: int, strict_mode: bool, threats: Lis
                     # The unpickler imports before it looks for INST's MARK, so
                     # this does not depend on one being there.
                     resolve(module, name)
+                if inst and module and name:
+                    # Then the call it makes, judged on the arguments above its MARK.
+                    values[-1] = call_result(
+                        "INST", [_Opaque(import_=(module, name))] + used,
+                    )
 
             elif kind == _OP_CALL:
                 # Not INST: it calls its own import, never one already on the
@@ -785,6 +958,10 @@ def _scan_single_stream(data: bytes, start: int, strict_mode: bool, threats: Lis
                 if opcode.name != "NEWOBJ_EX":
                     settle_dual()
                 judge_call(used)
+                values[-1] = call_result(opcode.name, used)
+
+            elif opcode.name == "BUILD":
+                values[-1:] = [rebuild(stack.step(effect))]
 
             elif kind == _OP_STOP:
                 settle()

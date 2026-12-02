@@ -207,8 +207,12 @@ def test_opcodes_that_leave_the_operand_in_place(no_op, strict):
 
 @BOTH_MODES
 def test_operands_computed_by_a_call_still_fall_back_to_the_strings_seen(strict):
+    # The computed operands are reported themselves, and the strings seen are
+    # still judged as the likely import.
     stream = b"cbuiltins\nstr\n(S'os'\ntRcbuiltins\nstr\n(S'system'\ntR\x93."
-    assert scan_pickle_stream(stream, strict) == [labelled("os.system", strict)]
+    assert scan_pickle_stream(stream, strict) == [
+        "UNRESOLVED_IMPORT", labelled("os.system", strict),
+    ]
 
 
 @BOTH_MODES

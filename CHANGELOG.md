@@ -34,6 +34,13 @@
 
 - **Importing a module's namespace is now reported.** `functools.__builtins__` is a dictionary that holds `eval`, so `operator.getitem` could fetch and run it with no dangerous name in the file, with or without `--strict`. Imports of `__builtins__` or `__globals__`, or of a dotted name that passes through one or through `__dict__`, are now CRITICAL, and so are `builtins.vars`, `globals` and `locals`, which return such a namespace. A module's `__dict__` on its own is reported only if the same pickle calls something, because `dill` writes one to save a module's contents.
 
+- **Names that a pickle fetches or builds at load time are now checked.** Three routes reached a sink without the file importing it by name, with or without `--strict`, and each is now CRITICAL:
+  - `getattr` on something imported is judged as the dotted name it amounts to, so `getattr(posixpath.os, "system")` is `posixpath.os.system`. On anything else, a name that reaches a namespace, such as `__globals__`, is reported. Bound methods, which Python pickles with `getattr`, stay clean whatever they are called.
+  - An import whose module or name is the result of a call made during the load, such as a string decoded with `codecs`, is reported as `UNRESOLVED_IMPORT`. So is such a name handed to `getattr`, `operator.methodcaller` or `operator.attrgetter`.
+  - `functools.partial` around `methodcaller`, `attrgetter` or `getattr` is judged by the arguments it is given, including those added when it is called and those Python restores when it unpickles a partial.
+
+  The ordinary large pickles we timed take up to about 8% longer to read.
+
 - **Every compressed stream in a file is now read.** Python's gzip, bzip2 and LZMA readers join streams that follow one another. The scanner read the first and treated the file as fully scanned, so a payload in a later one was missed. Gzip headers that Python accepts and zlib refuses are read too. A file with more than 4,096 streams, or with data that opens like another stream and can't be read, is marked incomplete.
 
 - **Filler bytes can no longer exhaust the search for imports in bytes that don't disassemble.** Filler placed ahead of a payload could use up the search's limits, and a quarter of a megabyte of it took about 30 seconds. Only known dangerous names count towards the limit now, and the 10 MB filler files we tested each take under 10 seconds on a recent laptop.
