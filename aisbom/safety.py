@@ -27,7 +27,12 @@ from typing import Any, Dict, List, Optional, Set, Tuple
 DANGEROUS_GLOBALS = {
     "os": {"system", "popen", "execl", "execvp", "execv", "execve", "spawnl", "spawnv"},
     "subprocess": {"Popen", "call", "check_call", "check_output", "run", "getoutput", "getstatusoutput"},
-    "builtins": {"eval", "exec", "compile", "open", "__import__", "breakpoint", "input"},
+    # `vars`, `globals` and `locals` return a namespace that holds
+    # `__builtins__`, so `operator.getitem` can fetch `eval` from it by key.
+    "builtins": {
+        "eval", "exec", "compile", "open", "__import__", "breakpoint", "input",
+        "vars", "globals", "locals",
+    },
     "posix": {"system", "popen", "execv", "spawnv"},
     "nt": {"system", "popen", "execv", "spawnv"},
     "webbrowser": {"open", "open_new", "open_new_tab", "get"},
