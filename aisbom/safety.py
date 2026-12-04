@@ -496,6 +496,29 @@ _COMPUTED = _Computed()
 # Shared by every EMPTY_TUPLE: nothing ever changes an empty tuple.
 _EMPTY_TUPLE = _Opaque(items=())
 
+def _newobj_result(cls) -> Any:
+    """What NEWOBJ leaves on the stack: `_COMPUTED`, or None for an ordinary object.
+
+    NEWOBJ calls ``cls.__new__(cls, ...)``, and an unpickler takes an import
+    name only if it is exactly a `str`. For most classes that call builds an
+    instance of the class, which can never be a name. joblib 1.5 and later
+    rely on that: they memoize such a wrapper and then, in a second pickle read
+    with a fresh memo, reuse its slot number for a module name.
+
+    Not every class does, though. `ast.Index.__new__` hands back its argument,
+    so ``NEWOBJ(ast.Index, ("posix",))`` is the string ``"posix"``, and a
+    module can also hold `str` under another name: `typing.Text`, or NumPy
+    1.26's `numpy.compat.py3k.unicode`. Neither can be ruled out for a whole
+    package, so only classes checked one by one count as building an ordinary
+    object. REDUCE, OBJ and INST keep `_COMPUTED`, because they call whatever
+    they are given, and a function can return a string.
+    """
+    imported = cls.import_ if isinstance(cls, _Opaque) else None
+    # Checked in joblib 1.3, 1.5 and 1.6: the class inherits `object.__new__`.
+    if imported in {("joblib.numpy_pickle", "NumpyArrayWrapper")}:
+        return None
+    return _COMPUTED
+
 # The longest tuple whose values are kept: a call's arguments, and the
 # four-field state Python writes for a `functools.partial`.
 _KEPT_TUPLE = 4
@@ -990,7 +1013,10 @@ def _scan_single_stream(data: bytes, start: int, strict_mode: bool, threats: Lis
                 if opcode.name != "NEWOBJ_EX":
                     settle_dual()
                 judge_call(used)
-                values[-1] = call_result(opcode.name, used)
+                result = call_result(opcode.name, used)
+                if result is _COMPUTED and opcode.name in ("NEWOBJ", "NEWOBJ_EX"):
+                    result = _newobj_result(used[0] if used else None)
+                values[-1] = result
 
             elif opcode.name == "BUILD":
                 values[-1:] = [rebuild(stack.step(effect))]
