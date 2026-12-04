@@ -307,6 +307,10 @@ def test_an_object_built_by_newobj_is_not_a_computed_name(strict):
     ("some_library", "Thing"),
     # So could a dotted path, which can lead anywhere.
     ("collections", "abc.Thing"),
+    # An allowlisted package can hold str under another name (NumPy 1.26).
+    ("numpy.compat.py3k", "unicode"), ("numpy.compat", "basestring"),
+    # So any class not checked one by one still counts.
+    ("collections", "OrderedDict"),
 ])
 def test_newobj_that_may_return_a_string_is_still_a_computed_name(cls, strict):
     # str.__new__(str, "posix") is the string "posix", and so is ast.Index's.

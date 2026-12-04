@@ -506,23 +506,18 @@ def _newobj_result(cls) -> Any:
     with a fresh memo, reuse its slot number for a module name.
 
     Not every class does, though. `ast.Index.__new__` hands back its argument,
-    so ``NEWOBJ(ast.Index, ("posix",))`` is the string ``"posix"``. So only a
-    class from strict mode's allowlist counts as building an ordinary object,
-    and not `str` or an alias of it. Those modules hold no class whose
-    `__new__` returns a plain string. A dotted name could lead anywhere, so it
-    counts as unknown. REDUCE, OBJ and INST keep `_COMPUTED`, because they call
-    whatever they are given, and a function can return a string.
+    so ``NEWOBJ(ast.Index, ("posix",))`` is the string ``"posix"``, and a
+    module can also hold `str` under another name: `typing.Text`, or NumPy
+    1.26's `numpy.compat.py3k.unicode`. Neither can be ruled out for a whole
+    package, so only classes checked one by one count as building an ordinary
+    object. REDUCE, OBJ and INST keep `_COMPUTED`, because they call whatever
+    they are given, and a function can return a string.
     """
     imported = cls.import_ if isinstance(cls, _Opaque) else None
-    if not imported or not all(imported) or "." in imported[1]:
-        return _COMPUTED
-    # Python 2's `unicode` is read as `str`.
-    if imported in {("builtins", "str"), ("__builtin__", "str"), ("__builtin__", "unicode"),
-                    ("typing", "Text")}:
-        return _COMPUTED
-    if not _is_safe_import(*imported):
-        return _COMPUTED
-    return None
+    # Checked in joblib 1.3, 1.5 and 1.6: the class inherits `object.__new__`.
+    if imported in {("joblib.numpy_pickle", "NumpyArrayWrapper")}:
+        return None
+    return _COMPUTED
 
 # The longest tuple whose values are kept: a call's arguments, and the
 # four-field state Python writes for a `functools.partial`.
