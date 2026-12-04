@@ -272,3 +272,57 @@ def test_a_shallow_nest_of_partials_is_still_judged(strict):
     stream = (b"cfunctools\npartial\n(cfunctools\npartial\n(coperator\nmethodcaller\ntR"
               b"tR(S'system'\ntR(" + OS + b"tR.")
     assert labelled("operator.methodcaller('system')", strict) in scan_pickle_stream(stream, strict)
+
+
+# --- what an object built by NEWOBJ can be ---------------------------------
+
+def _wrapper_then_inner_pickle(cls_module, cls_name):
+    """The layout joblib 1.5 and later write for an object array.
+
+    A wrapper object is built with NEWOBJ and memoized, and a second pickle
+    follows inline without a STOP. joblib reads that part with a fresh
+    unpickler, so its memo numbers start again from zero; walked as one
+    stream, memo slot 3 is the wrapper.
+    """
+    return (
+        b"\x80\x04" + u("collections") + b"\x94" + u("OrderedDict") + b"\x94\x93\x94"
+        + u(cls_module) + u(cls_name) + b"\x93)\x81\x94"
+        + b"0\x80\x05" + u("numpy") + b"\x94" + u("ndarray") + b"\x94\x93\x94"
+        + u("tail") + b"\x94h\x03" + u("dtype") + b"\x94\x93."
+    )
+
+
+@BOTH_MODES
+def test_an_object_built_by_newobj_is_not_a_computed_name(strict):
+    stream = _wrapper_then_inner_pickle("joblib.numpy_pickle", "NumpyArrayWrapper")
+    assert UNRESOLVED_IMPORT not in scan_pickle_stream(stream, strict)
+
+
+@BOTH_MODES
+@pytest.mark.parametrize("cls", [
+    ("builtins", "str"), ("__builtin__", "str"), ("__builtin__", "unicode"), ("typing", "Text"),
+    # ast.Index.__new__ returns its argument unchanged.
+    ("ast", "Index"),
+    # A class from outside the allowlist could do the same.
+    ("some_library", "Thing"),
+    # So could a dotted path, which can lead anywhere.
+    ("collections", "abc.Thing"),
+])
+def test_newobj_that_may_return_a_string_is_still_a_computed_name(cls, strict):
+    # str.__new__(str, "posix") is the string "posix", and so is ast.Index's.
+    stream = (b"\x80\x04" + u(cls[0]) + u(cls[1]) + b"\x93" + u("posix") + b"\x85\x81"
+              + u("system") + b"\x93" + CALL)
+    assert UNRESOLVED_IMPORT in scan_pickle_stream(stream, strict)
+
+
+@BOTH_MODES
+@pytest.mark.parametrize("opcode", ["REDUCE", "OBJ", "INST"])
+def test_a_function_called_by_any_other_opcode_still_counts(opcode, strict):
+    # Each of these can call a function, and a function can return a string.
+    decode = {
+        "REDUCE": b"c_codecs\ndecode\n(Vbf\nVrot13\ntR",
+        "OBJ": b"(c_codecs\ndecode\nVbf\nVrot13\no",
+        "INST": b"(Vbf\nVrot13\ni_codecs\ndecode\n",
+    }[opcode]
+    stream = b"\x80\x04" + decode + u("system") + b"\x93" + CALL
+    assert UNRESOLVED_IMPORT in scan_pickle_stream(stream, strict)
