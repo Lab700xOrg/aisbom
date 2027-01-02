@@ -1547,26 +1547,26 @@ defusedxml = ">=0.7.1,<0.8.0"
 
 [[package]]
 name = "py7zr"
-version = "1.1.4"
+version = "1.1.5"
 description = "Pure python 7-zip library"
 optional = false
 python-versions = ">=3.10"
 groups = ["dev"]
 files = [
-    {file = "py7zr-1.1.4-py3-none-any.whl", hash = "sha256:f6f868a457a6bd485b78d26e619045718bcd0b7720a6bf97d5fe86a1523423e8"},
-    {file = "py7zr-1.1.4.tar.gz", hash = "sha256:7674697559bd06b697bf6e8249985cee6dc704a4b07b8e11f24d0b1695707c3e"},
+    {file = "py7zr-1.1.5-py3-none-any.whl", hash = "sha256:453830b51c87b40aa5297db6831f5af9da22b9402b5f2ed2150363224983a273"},
+    {file = "py7zr-1.1.5.tar.gz", hash = "sha256:54d5082828cc9850604f7c2ef11b50e2dd1492cbd2e01499cd3b91db044bfa2d"},
 ]
 
 [package.dependencies]
 "backports.zstd" = {version = ">=1.0.0", markers = "python_version < \"3.14\""}
-brotli = {version = ">=1.2.0", markers = "platform_python_implementation == \"CPython\""}
-brotlicffi = {version = ">=1.2.0.0", markers = "platform_python_implementation == \"PyPy\""}
+brotli = {version = ">=1.2.1", markers = "platform_python_implementation == \"CPython\""}
+brotlicffi = {version = ">=1.2.1.0", markers = "platform_python_implementation == \"PyPy\""}
 inflate64 = ">=1.0.4"
 multivolumefile = ">=0.2.3"
 psutil = {version = "*", markers = "sys_platform != \"cygwin\""}
 pybcj = ">=1.0.6"
-pycryptodomex = ">=3.20.0"
-pyppmd = ">=1.3.1"
+pycryptodome = ">=3.20.0"
+pyppmd = ">=1.3.2,<2.0.0"
 texttable = "*"
 
 [package.extras]
@@ -1658,55 +1658,48 @@ files = [
 ]
 
 [[package]]
-name = "pycryptodomex"
-version = "3.23.0"
-description = "Cryptographic library for Python"
+name = "pycryptodome"
+version = "4.8.1"
+description = "Self-contained cryptographic library for Python, classical and post-quantum"
 optional = false
-python-versions = "!=3.0.*,!=3.1.*,!=3.2.*,!=3.3.*,!=3.4.*,!=3.5.*,!=3.6.*,>=2.7"
+python-versions = ">=3.9"
 groups = ["dev"]
 files = [
-    {file = "pycryptodomex-3.23.0-cp27-cp27m-macosx_10_9_x86_64.whl", hash = "sha256:add243d204e125f189819db65eed55e6b4713f70a7e9576c043178656529cec7"},
-    {file = "pycryptodomex-3.23.0-cp27-cp27m-manylinux2010_i686.whl", hash = "sha256:1c6d919fc8429e5cb228ba8c0d4d03d202a560b421c14867a65f6042990adc8e"},
-    {file = "pycryptodomex-3.23.0-cp27-cp27m-manylinux2010_x86_64.whl", hash = "sha256:1c3a65ad441746b250d781910d26b7ed0a396733c6f2dbc3327bd7051ec8a541"},
-    {file = "pycryptodomex-3.23.0-cp27-cp27m-win32.whl", hash = "sha256:47f6d318fe864d02d5e59a20a18834819596c4ed1d3c917801b22b92b3ffa648"},
-    {file = "pycryptodomex-3.23.0-cp27-cp27mu-manylinux2010_i686.whl", hash = "sha256:d9825410197a97685d6a1fa2a86196430b01877d64458a20e95d4fd00d739a08"},
-    {file = "pycryptodomex-3.23.0-cp27-cp27mu-manylinux2010_x86_64.whl", hash = "sha256:267a3038f87a8565bd834317dbf053a02055915acf353bf42ededb9edaf72010"},
-    {file = "pycryptodomex-3.23.0-cp313-cp313t-macosx_10_13_universal2.whl", hash = "sha256:7b37e08e3871efe2187bc1fd9320cc81d87caf19816c648f24443483005ff886"},
-    {file = "pycryptodomex-3.23.0-cp313-cp313t-macosx_10_13_x86_64.whl", hash = "sha256:91979028227543010d7b2ba2471cf1d1e398b3f183cb105ac584df0c36dac28d"},
-    {file = "pycryptodomex-3.23.0-cp313-cp313t-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:6b8962204c47464d5c1c4038abeadd4514a133b28748bcd9fa5b6d62e3cec6fa"},
-    {file = "pycryptodomex-3.23.0-cp313-cp313t-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:a33986a0066860f7fcf7c7bd2bc804fa90e434183645595ae7b33d01f3c91ed8"},
-    {file = "pycryptodomex-3.23.0-cp313-cp313t-manylinux_2_5_i686.manylinux1_i686.manylinux_2_17_i686.manylinux2014_i686.whl", hash = "sha256:c7947ab8d589e3178da3d7cdeabe14f841b391e17046954f2fbcd941705762b5"},
-    {file = "pycryptodomex-3.23.0-cp313-cp313t-musllinux_1_2_aarch64.whl", hash = "sha256:c25e30a20e1b426e1f0fa00131c516f16e474204eee1139d1603e132acffc314"},
-    {file = "pycryptodomex-3.23.0-cp313-cp313t-musllinux_1_2_i686.whl", hash = "sha256:da4fa650cef02db88c2b98acc5434461e027dce0ae8c22dd5a69013eaf510006"},
-    {file = "pycryptodomex-3.23.0-cp313-cp313t-musllinux_1_2_x86_64.whl", hash = "sha256:58b851b9effd0d072d4ca2e4542bf2a4abcf13c82a29fd2c93ce27ee2a2e9462"},
-    {file = "pycryptodomex-3.23.0-cp313-cp313t-win32.whl", hash = "sha256:a9d446e844f08299236780f2efa9898c818fe7e02f17263866b8550c7d5fb328"},
-    {file = "pycryptodomex-3.23.0-cp313-cp313t-win_amd64.whl", hash = "sha256:bc65bdd9fc8de7a35a74cab1c898cab391a4add33a8fe740bda00f5976ca4708"},
-    {file = "pycryptodomex-3.23.0-cp313-cp313t-win_arm64.whl", hash = "sha256:c885da45e70139464f082018ac527fdaad26f1657a99ee13eecdce0f0ca24ab4"},
-    {file = "pycryptodomex-3.23.0-cp37-abi3-macosx_10_9_universal2.whl", hash = "sha256:06698f957fe1ab229a99ba2defeeae1c09af185baa909a31a5d1f9d42b1aaed6"},
-    {file = "pycryptodomex-3.23.0-cp37-abi3-macosx_10_9_x86_64.whl", hash = "sha256:b2c2537863eccef2d41061e82a881dcabb04944c5c06c5aa7110b577cc487545"},
-    {file = "pycryptodomex-3.23.0-cp37-abi3-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:43c446e2ba8df8889e0e16f02211c25b4934898384c1ec1ec04d7889c0333587"},
-    {file = "pycryptodomex-3.23.0-cp37-abi3-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:f489c4765093fb60e2edafdf223397bc716491b2b69fe74367b70d6999257a5c"},
-    {file = "pycryptodomex-3.23.0-cp37-abi3-manylinux_2_5_i686.manylinux1_i686.manylinux_2_17_i686.manylinux2014_i686.whl", hash = "sha256:bdc69d0d3d989a1029df0eed67cc5e8e5d968f3724f4519bd03e0ec68df7543c"},
-    {file = "pycryptodomex-3.23.0-cp37-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:6bbcb1dd0f646484939e142462d9e532482bc74475cecf9c4903d4e1cd21f003"},
-    {file = "pycryptodomex-3.23.0-cp37-abi3-musllinux_1_2_i686.whl", hash = "sha256:8a4fcd42ccb04c31268d1efeecfccfd1249612b4de6374205376b8f280321744"},
-    {file = "pycryptodomex-3.23.0-cp37-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:55ccbe27f049743a4caf4f4221b166560d3438d0b1e5ab929e07ae1702a4d6fd"},
-    {file = "pycryptodomex-3.23.0-cp37-abi3-win32.whl", hash = "sha256:189afbc87f0b9f158386bf051f720e20fa6145975f1e76369303d0f31d1a8d7c"},
-    {file = "pycryptodomex-3.23.0-cp37-abi3-win_amd64.whl", hash = "sha256:52e5ca58c3a0b0bd5e100a9fbc8015059b05cffc6c66ce9d98b4b45e023443b9"},
-    {file = "pycryptodomex-3.23.0-cp37-abi3-win_arm64.whl", hash = "sha256:02d87b80778c171445d67e23d1caef279bf4b25c3597050ccd2e13970b57fd51"},
-    {file = "pycryptodomex-3.23.0-pp27-pypy_73-manylinux2010_x86_64.whl", hash = "sha256:febec69c0291efd056c65691b6d9a339f8b4bc43c6635b8699471248fe897fea"},
-    {file = "pycryptodomex-3.23.0-pp27-pypy_73-win32.whl", hash = "sha256:c84b239a1f4ec62e9c789aafe0543f0594f0acd90c8d9e15bcece3efe55eca66"},
-    {file = "pycryptodomex-3.23.0-pp310-pypy310_pp73-macosx_10_15_x86_64.whl", hash = "sha256:ebfff755c360d674306e5891c564a274a47953562b42fb74a5c25b8fc1fb1cb5"},
-    {file = "pycryptodomex-3.23.0-pp310-pypy310_pp73-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:eca54f4bb349d45afc17e3011ed4264ef1cc9e266699874cdd1349c504e64798"},
-    {file = "pycryptodomex-3.23.0-pp310-pypy310_pp73-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:4f2596e643d4365e14d0879dc5aafe6355616c61c2176009270f3048f6d9a61f"},
-    {file = "pycryptodomex-3.23.0-pp310-pypy310_pp73-manylinux_2_5_i686.manylinux1_i686.manylinux_2_17_i686.manylinux2014_i686.whl", hash = "sha256:fdfac7cda115bca3a5abb2f9e43bc2fb66c2b65ab074913643803ca7083a79ea"},
-    {file = "pycryptodomex-3.23.0-pp310-pypy310_pp73-win_amd64.whl", hash = "sha256:14c37aaece158d0ace436f76a7bb19093db3b4deade9797abfc39ec6cd6cc2fe"},
-    {file = "pycryptodomex-3.23.0-pp39-pypy39_pp73-macosx_10_15_x86_64.whl", hash = "sha256:7de1e40a41a5d7f1ac42b6569b10bcdded34339950945948529067d8426d2785"},
-    {file = "pycryptodomex-3.23.0-pp39-pypy39_pp73-manylinux_2_17_aarch64.manylinux2014_aarch64.whl", hash = "sha256:bffc92138d75664b6d543984db7893a628559b9e78658563b0395e2a5fb47ed9"},
-    {file = "pycryptodomex-3.23.0-pp39-pypy39_pp73-manylinux_2_17_x86_64.manylinux2014_x86_64.whl", hash = "sha256:df027262368334552db2c0ce39706b3fb32022d1dce34673d0f9422df004b96a"},
-    {file = "pycryptodomex-3.23.0-pp39-pypy39_pp73-manylinux_2_5_i686.manylinux1_i686.manylinux_2_17_i686.manylinux2014_i686.whl", hash = "sha256:4e79f1aaff5a3a374e92eb462fa9e598585452135012e2945f96874ca6eeb1ff"},
-    {file = "pycryptodomex-3.23.0-pp39-pypy39_pp73-win_amd64.whl", hash = "sha256:27e13c80ac9a0a1d050ef0a7e0a18cc04c8850101ec891815b6c5a0375e8a245"},
-    {file = "pycryptodomex-3.23.0.tar.gz", hash = "sha256:71909758f010c82bc99b0abf4ea12012c98962fbf0583c2164f8b84533c2e4da"},
+    {file = "pycryptodome-4.8.1-cp315-cp315t-macosx_10_15_universal2.whl", hash = "sha256:6bc8e40465f93166b3fdfd515e35ed079f38fb6f8d940218da88a76f95dc171e"},
+    {file = "pycryptodome-4.8.1-cp315-cp315t-macosx_10_15_x86_64.whl", hash = "sha256:d953fb7a083ad8d38f44b5e522cedad5e1d78531a9776b3cc82abc114d863160"},
+    {file = "pycryptodome-4.8.1-cp315-cp315t-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:03818a794adf50d4590e167dafb55fc80d09f93826aa20a49088ab6457d55817"},
+    {file = "pycryptodome-4.8.1-cp315-cp315t-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:3aedb6fde447c1105ed693eed3a08d3db096d35961868ece50fb7270585339a9"},
+    {file = "pycryptodome-4.8.1-cp315-cp315t-musllinux_1_2_aarch64.whl", hash = "sha256:a3648febe4720db52172e61362ba0a0d21e249f6b490ef55bd2494d7c0c1f1c1"},
+    {file = "pycryptodome-4.8.1-cp315-cp315t-musllinux_1_2_x86_64.whl", hash = "sha256:c10cecf5eb8764a38bc9520949ff128e6c35178d3078845ed83bda753c2af51b"},
+    {file = "pycryptodome-4.8.1-cp315-cp315t-win32.whl", hash = "sha256:d97fc37106df3874ccbd6d4c5888a44be1d2af2f20120db70f4406de9efa791d"},
+    {file = "pycryptodome-4.8.1-cp315-cp315t-win_amd64.whl", hash = "sha256:db7456e5a62563625b621a9b18863d9c848735c2218b0304f2ff11916b915a6c"},
+    {file = "pycryptodome-4.8.1-cp315-cp315t-win_arm64.whl", hash = "sha256:83fd29a178024e246e3ebcde518da3f88de412131b9af92159f2afc8e2130140"},
+    {file = "pycryptodome-4.8.1-cp39-abi3-macosx_10_9_universal2.whl", hash = "sha256:89c4b8b01b50f42c70a57ada39ebbb5538eb6d019676e5fa64d36a01509cac4a"},
+    {file = "pycryptodome-4.8.1-cp39-abi3-macosx_10_9_x86_64.whl", hash = "sha256:11a2efbc1bf7b3d8ed32c3fc1b87ad885f7ddb431deecb4a3c4bcefe0c391ed8"},
+    {file = "pycryptodome-4.8.1-cp39-abi3-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:a5e2667bf8880b1acf92a762a5ce4ede5110ec49b0860f4e25e1fbbec2531030"},
+    {file = "pycryptodome-4.8.1-cp39-abi3-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", hash = "sha256:f71ef802f0a9bc3eecd5c0518b4794beb2e547aa5e4f674ba3c1bbb82c36d869"},
+    {file = "pycryptodome-4.8.1-cp39-abi3-musllinux_1_2_aarch64.whl", hash = "sha256:a85cb34dbe5012677702928c3f46e5b05b9944200446ad8d9ae20ca288d62d5b"},
+    {file = "pycryptodome-4.8.1-cp39-abi3-musllinux_1_2_x86_64.whl", hash = "sha256:231c377d5c159d1a2f7727e22f034dabf63026f86aa541a1f9102e6d165b0c6f"},
+    {file = "pycryptodome-4.8.1-cp39-abi3-win32.whl", hash = "sha256:1bd8a0cc943bb0a24c1b32ebc97fd68ebcfc4186f2ce8d77e026dc9a867f879c"},
+    {file = "pycryptodome-4.8.1-cp39-abi3-win_amd64.whl", hash = "sha256:cdef5c786b1796b0d0be2e331dda2f2257f164643a708fe34235f9505d8c0e03"},
+    {file = "pycryptodome-4.8.1-cp39-abi3-win_arm64.whl", hash = "sha256:e5ebeaac160c600567d072582f0d04de3ec2ab46909deb5ec32c1687d5d423d9"},
+    {file = "pycryptodome-4.8.1-pp310-pypy310_pp73-macosx_10_15_x86_64.whl", hash = "sha256:8a546c3de1c3ab7f4e4621139acb6680aa273a3c19b099d7d49b4dec20397d44"},
+    {file = "pycryptodome-4.8.1-pp310-pypy310_pp73-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:762dea822b3b2922038304a4ad7206fea86831c13bba23cca099550ece98e20c"},
+    {file = "pycryptodome-4.8.1-pp310-pypy310_pp73-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:33fa7d0fa5baefc56cb7e54cfdf3ab6f7a9394eb901d9fb97b0bc07f6913db52"},
+    {file = "pycryptodome-4.8.1-pp310-pypy310_pp73-win_amd64.whl", hash = "sha256:492b7839c9f5211e635ab7e80563fc0c4f181f362e1d371be5aed25a6d9ee4e9"},
+    {file = "pycryptodome-4.8.1-pp311-pypy311_pp80-macosx_10_15_x86_64.whl", hash = "sha256:4bd29a6bfdeac77566746a1aff1823bf6d11937b359c75abfed9d19dcefea2db"},
+    {file = "pycryptodome-4.8.1-pp311-pypy311_pp80-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:452fa450efcf29aadaa41ef0d1aca877c91716a6ffcba35b7d8c3776f36f066b"},
+    {file = "pycryptodome-4.8.1-pp311-pypy311_pp80-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:4bd3f793c26f92e565e968e91e48c11c52f280a9ebf4821bdea2117272dd0c2b"},
+    {file = "pycryptodome-4.8.1-pp311-pypy311_pp80-win_amd64.whl", hash = "sha256:ed754bd7c93d08cb0cd2dcd0fd4429ff6f9933a82aa4a3a8c0da353f41d549bd"},
+    {file = "pycryptodome-4.8.1-pp312-pypy312_pp80-macosx_10_15_x86_64.whl", hash = "sha256:af31308c5e7c421759b953a81a8c0b5d65e4008737b37f77647ecd692ba2ae20"},
+    {file = "pycryptodome-4.8.1-pp312-pypy312_pp80-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:b11b9aaa64280ad124367c5be2a34d0090b20524fddccc34f4fc6402716385a5"},
+    {file = "pycryptodome-4.8.1-pp312-pypy312_pp80-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:fb442565c0c3e6b13e3af84fbdfa798e8beb66fde26db0952dea75a1aa6aa7a5"},
+    {file = "pycryptodome-4.8.1-pp312-pypy312_pp80-win_amd64.whl", hash = "sha256:e06172d3c41e79c8ae8bfea4c008ad5dcd291dcba88ee72944561136be6fad62"},
+    {file = "pycryptodome-4.8.1.tar.gz", hash = "sha256:693d42605003de166ce91f4b0eaf1d952a20e32f0c1f723e73913cc9b9410d3d"},
 ]
+
+[package.extras]
+test = ["pycryptodome-test-vectors", "pytest"]
 
 [[package]]
 name = "pygments"
@@ -1792,80 +1785,100 @@ diagrams = ["jinja2", "railroad-diagrams"]
 
 [[package]]
 name = "pyppmd"
-version = "1.3.1"
+version = "1.3.3"
 description = "PPMd compression/decompression library"
 optional = false
 python-versions = ">=3.10"
 groups = ["dev"]
 files = [
-    {file = "pyppmd-1.3.1-cp310-cp310-macosx_10_9_universal2.whl", hash = "sha256:041f46fbeb0a59888c0a94d6b9a557c652935633a104be1c31c12de491b5f448"},
-    {file = "pyppmd-1.3.1-cp310-cp310-macosx_10_9_x86_64.whl", hash = "sha256:9512a8b39740923559c26eb16266bf8b70d4eab6ad27a9b39cd2465e60e0acfa"},
-    {file = "pyppmd-1.3.1-cp310-cp310-macosx_11_0_arm64.whl", hash = "sha256:8966f26b91ba7cdff3cfec5512d39d1f8bf4a8dbb75c44085e33b564566fea66"},
-    {file = "pyppmd-1.3.1-cp310-cp310-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:0d1cff657e85655c67426c29c90c78a6210148b207993e643fc351c72c60d188"},
-    {file = "pyppmd-1.3.1-cp310-cp310-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:9de2cdcc3932e7c23a54beb48dfe1b5ab7b4aedd5ffaae1e4871bd213d630cb3"},
-    {file = "pyppmd-1.3.1-cp310-cp310-musllinux_1_2_aarch64.whl", hash = "sha256:1e1985461219c30d4576070b7e2de718dbb6f32637d1e658d25f838dfda2a4bb"},
-    {file = "pyppmd-1.3.1-cp310-cp310-musllinux_1_2_x86_64.whl", hash = "sha256:20d9d1aa4d0f32118c8094c212c66b7af50e55f47e7c6dffa5f35a8ac391faca"},
-    {file = "pyppmd-1.3.1-cp310-cp310-win32.whl", hash = "sha256:44d25e7dede2abb614bc023fe87835365fdd5865981c2273b70bfad71b84db29"},
-    {file = "pyppmd-1.3.1-cp310-cp310-win_amd64.whl", hash = "sha256:1e503a28c9a275d31f24af9b735d2cca543b62f438b064e2833e9833e758bdbc"},
-    {file = "pyppmd-1.3.1-cp310-cp310-win_arm64.whl", hash = "sha256:3fb3708d7b2b38e2999385a2f02c8e68e0f5a364d94f94e475e2e8b09e9338fc"},
-    {file = "pyppmd-1.3.1-cp311-cp311-macosx_10_9_universal2.whl", hash = "sha256:fdf55aa6ee7aef492f6896464e7a5a528f8615bb9e435f55bc8dff226fcc8292"},
-    {file = "pyppmd-1.3.1-cp311-cp311-macosx_10_9_x86_64.whl", hash = "sha256:aa820aac385ac4ee57160b26d92862c69d31c08f92272dbef05fe8e619cea8d1"},
-    {file = "pyppmd-1.3.1-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:e16593ba4ca0a85821ae698ef06847a52937662f5ce1b130c39cca2979a4e8cd"},
-    {file = "pyppmd-1.3.1-cp311-cp311-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:486dde2294ff9b30465ab5bb0f213b20bd5ac0e4adf21be801a1ceb29aa75d9d"},
-    {file = "pyppmd-1.3.1-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:89730cf026416ae2546c92738966ecf117c8176d52c229ad621a61c34643818b"},
-    {file = "pyppmd-1.3.1-cp311-cp311-musllinux_1_2_aarch64.whl", hash = "sha256:e77f5a6770950d464b50da760d53e67bce308a3abc8e3bd51db620b3f8cf1fa8"},
-    {file = "pyppmd-1.3.1-cp311-cp311-musllinux_1_2_x86_64.whl", hash = "sha256:8e3bf8deef44f8e03612689a6067a4a3dd7e50d2ef00af4cf987c59b62ff3006"},
-    {file = "pyppmd-1.3.1-cp311-cp311-win32.whl", hash = "sha256:a3509b3f881409ebc5522942438108c48a78f8df88bcf3f9d907b74131b9431c"},
-    {file = "pyppmd-1.3.1-cp311-cp311-win_amd64.whl", hash = "sha256:23b83799f33f9a24577f22e092b0feecda8cd1ea33871ad8610a58629874f7bc"},
-    {file = "pyppmd-1.3.1-cp311-cp311-win_arm64.whl", hash = "sha256:234489036a1758670655d1ceafd4caeb93b858bd4c0ca39686837d38aef044c0"},
-    {file = "pyppmd-1.3.1-cp312-cp312-macosx_10_13_universal2.whl", hash = "sha256:3faa58ab2ebe3b13ec23b1904639d687fb727270d2962fd2d239ca00fd6eb865"},
-    {file = "pyppmd-1.3.1-cp312-cp312-macosx_10_13_x86_64.whl", hash = "sha256:27703f041ee96912a5410fd3ce31c5cde32f9323bd67f72f100bd960ee67bf13"},
-    {file = "pyppmd-1.3.1-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:e773d8353b36f7e7973a43526993fb276b98a97839cb5dc8f4e6465ad873f41a"},
-    {file = "pyppmd-1.3.1-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:37b1883accf840cb0b711785d353f8548853a1401d381da007c0aec362f3ffac"},
-    {file = "pyppmd-1.3.1-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:1bd6d179ad39b6191ca0cbe62fb9592f33f49277b4384ad7bc5eb0e6ca27ebee"},
-    {file = "pyppmd-1.3.1-cp312-cp312-musllinux_1_2_aarch64.whl", hash = "sha256:806cf8d33606e44bf5ff5786c57891f57993f1eef1c763da3c58ea97de3a13c8"},
-    {file = "pyppmd-1.3.1-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:1826cbce9a2c944aa08df79310a7e6d4a61fd20636b6dff64a77ea4bc43da30f"},
-    {file = "pyppmd-1.3.1-cp312-cp312-win32.whl", hash = "sha256:d3ff96671319318d941dd34300d641745048e8a3251b077bddf98652d6ddc513"},
-    {file = "pyppmd-1.3.1-cp312-cp312-win_amd64.whl", hash = "sha256:c8c1ad39e7ebde71bf5a54cf61f489bf4790f1dd0beb70dc2e8f5ad3329d7ca7"},
-    {file = "pyppmd-1.3.1-cp312-cp312-win_arm64.whl", hash = "sha256:391b2bf76d7dc45b343781754d0b734dcbf539b92667986a343f5488c4bf9ca0"},
-    {file = "pyppmd-1.3.1-cp313-cp313-macosx_10_13_universal2.whl", hash = "sha256:4b4edb3e9619fd0bc39c1a07eb03e8731db833a93b23134f36c7ef581a94b37a"},
-    {file = "pyppmd-1.3.1-cp313-cp313-macosx_10_13_x86_64.whl", hash = "sha256:b8b5c813e462c91048b88e2adfbcc0c69f2c905f70097001d32066f86f675bd4"},
-    {file = "pyppmd-1.3.1-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:e8d372d9fac382183e0371cf0c2d736b494b1857a1befe98d563342b1205265b"},
-    {file = "pyppmd-1.3.1-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:3b765ae21f7ed2f4ea8f32bfd9e3a4a8d738e73fc8f8dcddec9cbe2c898d60be"},
-    {file = "pyppmd-1.3.1-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:bd00522ddfcc292304577386b6c217758c0c10e1fb9ce7877ad7d3b7b821a808"},
-    {file = "pyppmd-1.3.1-cp313-cp313-musllinux_1_2_aarch64.whl", hash = "sha256:3de62099ff2ca876c2d39bc547bcba6f7b878988663abd782a5bad4edac3bb44"},
-    {file = "pyppmd-1.3.1-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:011f845de195d60fe973a635a1f4be981b7d80f357a8acb1b2d83bdf5087c808"},
-    {file = "pyppmd-1.3.1-cp313-cp313-win32.whl", hash = "sha256:7d61bd01f25289b6ae54832db4254602fb0c6d105f6e6bf0aee39b803b698b98"},
-    {file = "pyppmd-1.3.1-cp313-cp313-win_amd64.whl", hash = "sha256:df8d84ab72381058a964ba66e5e81ed52dbd0b5ad734a5ef8353452983506098"},
-    {file = "pyppmd-1.3.1-cp313-cp313-win_arm64.whl", hash = "sha256:124a04aab6936ba011f9ad57067798c7f052fdb1848b0cc4318606eea55475e6"},
-    {file = "pyppmd-1.3.1-cp314-cp314-macosx_10_15_universal2.whl", hash = "sha256:ea53f71ac16e113599b8441a9d8b6dcd71cfdf15cdb33ba5151810b8e656c5ec"},
-    {file = "pyppmd-1.3.1-cp314-cp314-macosx_10_15_x86_64.whl", hash = "sha256:985c8703b53e5f68fe17f653e96748d60b1f855676c852a6e67cd472eb853671"},
-    {file = "pyppmd-1.3.1-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:33daa996ad5203c665c0b55aff6329817b2cb7fa95f2c33a2e83ed0121b400cb"},
-    {file = "pyppmd-1.3.1-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:b49870c6d7194f6eb80f30335ca03596d153e02fcde2c222e4f1202ac25f7fcf"},
-    {file = "pyppmd-1.3.1-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:385e92c97c42e8a6f0bfc0e4acfc6c074cb1ba3a2f650f292696dd9f19e2e603"},
-    {file = "pyppmd-1.3.1-cp314-cp314-musllinux_1_2_aarch64.whl", hash = "sha256:017a1e2903f1c3147a1046db486990d401e8a25eb52c320b1fc2fb3e7b83cbeb"},
-    {file = "pyppmd-1.3.1-cp314-cp314-musllinux_1_2_x86_64.whl", hash = "sha256:f2770a4b777c0c5236b3d9294b7bf4bc15538c95d45b2079eb8ebc1298e62e37"},
-    {file = "pyppmd-1.3.1-cp314-cp314-win32.whl", hash = "sha256:b9d54cd59ce97f2ba57be1da91b3d874d129faca21c9565d7afec111f942e6a1"},
-    {file = "pyppmd-1.3.1-cp314-cp314-win_amd64.whl", hash = "sha256:0e64247618cb150d2909beb0137da3084fef1d3479b4cc73b5b47fda7611abf9"},
-    {file = "pyppmd-1.3.1-cp314-cp314-win_arm64.whl", hash = "sha256:d354d6e551d2630b0ac98f27e3ad63e86cdcac9ce2115b5dfe46e2c9d3f4e82c"},
-    {file = "pyppmd-1.3.1-cp314-cp314t-macosx_10_15_universal2.whl", hash = "sha256:2d77ed79662c32e2551748d59763cfe3dcd10855bf3495937e3d5e5917507818"},
-    {file = "pyppmd-1.3.1-cp314-cp314t-macosx_10_15_x86_64.whl", hash = "sha256:6a1f92b94635c23d85270bb26db25cc0db544e436af86efc1cf58302d71d5af1"},
-    {file = "pyppmd-1.3.1-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:610f214f2405e27eb5a3dad7fa15f385cfc42141a01cda71995d9c1e0b09fab9"},
-    {file = "pyppmd-1.3.1-cp314-cp314t-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:ae81a14895498d9a23429d92114c98da478b74b8e33251527d7cff3e01c09de0"},
-    {file = "pyppmd-1.3.1-cp314-cp314t-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:d1683e6d1ba09e377e0ae02de3a518191a3d63ccdb0b6037c74e6ddf577b5644"},
-    {file = "pyppmd-1.3.1-cp314-cp314t-musllinux_1_2_aarch64.whl", hash = "sha256:e4d74fa0f3531e9dadc56e0ace41bce82d3c0babed47b3f224101dc0dbde7287"},
-    {file = "pyppmd-1.3.1-cp314-cp314t-musllinux_1_2_x86_64.whl", hash = "sha256:7f8d6375b18b9c79127fee0885cfd52e2e983edb67041464309426571d38dcd4"},
-    {file = "pyppmd-1.3.1-cp314-cp314t-win32.whl", hash = "sha256:de87f7acd575fb07a4ff42d41bcc071570fe759a36f345f1f54f574ecfccfc5b"},
-    {file = "pyppmd-1.3.1-cp314-cp314t-win_amd64.whl", hash = "sha256:76e4800aa67292b4cc80058fd29b39e02a5dded721af9fe5654f356ef24307f4"},
-    {file = "pyppmd-1.3.1-cp314-cp314t-win_arm64.whl", hash = "sha256:e066cbf1d335fe20480cd8ecc10848ba78d99fe6d1e44ea00def48feaf46afdf"},
-    {file = "pyppmd-1.3.1.tar.gz", hash = "sha256:ced527f08ade4408c1bfc5264e9f97ffac8d221c9d13eca4f35ec1ec0c7b6b2e"},
+    {file = "pyppmd-1.3.3-cp310-cp310-macosx_10_9_universal2.whl", hash = "sha256:dfb558822d39e5645f925564bcac88658f964a5a9b3027e088bab896ad238e01"},
+    {file = "pyppmd-1.3.3-cp310-cp310-macosx_10_9_x86_64.whl", hash = "sha256:5d2016486e2a6c98d8eb8bc9a5c257e0fbfa1b629c7516d148a8bfdc005ca7e9"},
+    {file = "pyppmd-1.3.3-cp310-cp310-macosx_11_0_arm64.whl", hash = "sha256:c09706838870c9e2bfaeca81c52add07f11080c20464c03e0fad5d0cb4ca4b45"},
+    {file = "pyppmd-1.3.3-cp310-cp310-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:cac1cd0e73197a27f4d2dafde98899c49a218479ab3e740d8b555d895fe9ef49"},
+    {file = "pyppmd-1.3.3-cp310-cp310-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:e0755ce606fb280c23ef75fcd07518318d47c44e3d4270c8e7ddf5316317b1cc"},
+    {file = "pyppmd-1.3.3-cp310-cp310-musllinux_1_2_aarch64.whl", hash = "sha256:98eab1f8a0a8925094fe5be821b9a67d4c21f77a7bd38157fea2220532d7a531"},
+    {file = "pyppmd-1.3.3-cp310-cp310-musllinux_1_2_x86_64.whl", hash = "sha256:483160616f9ce8fb1a9637226a54c15c10b1f413f510dd8b00085d65220f1cb2"},
+    {file = "pyppmd-1.3.3-cp310-cp310-win32.whl", hash = "sha256:88dd9c5e4c60e9026416fa49985250c43781ae5aac9901bc6be5031566230091"},
+    {file = "pyppmd-1.3.3-cp310-cp310-win_amd64.whl", hash = "sha256:c5acc1ed8f58fd974b0faaff968ce19033431378c6ec570169996efed6c7b3ef"},
+    {file = "pyppmd-1.3.3-cp310-cp310-win_arm64.whl", hash = "sha256:b0b4abb1f3834198c5d0b5abd9635faa2d2579211092f559a9662e8a29b1ce48"},
+    {file = "pyppmd-1.3.3-cp311-cp311-macosx_10_9_universal2.whl", hash = "sha256:d3d9d1128bec991f2342c7446cdcc5187dccdb07d07eb9eb6b9e36180502f734"},
+    {file = "pyppmd-1.3.3-cp311-cp311-macosx_10_9_x86_64.whl", hash = "sha256:697f5d5d4e55e7a87f9c52f97af7f95c868c4d0387bf4df6590507dbc9ab1db9"},
+    {file = "pyppmd-1.3.3-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:e2f9ebb7f2a70188cbddd31fc5114b02c89da4f3c5c734b07d83ca403f1338da"},
+    {file = "pyppmd-1.3.3-cp311-cp311-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:9f4e18e70bf0ba87efff24a563438726435f76f21d8fce5490cbb3e5feda435a"},
+    {file = "pyppmd-1.3.3-cp311-cp311-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:f9c1080fb82365eb991c96905ba89227c191fa3223903297e4e014de382cb9bb"},
+    {file = "pyppmd-1.3.3-cp311-cp311-musllinux_1_2_aarch64.whl", hash = "sha256:046a616797961d530e5c92acf322ecb48813628a5562dd3f46de4ee26ba182bb"},
+    {file = "pyppmd-1.3.3-cp311-cp311-musllinux_1_2_x86_64.whl", hash = "sha256:e8f63f413fae95cc547e8a2089af049998b7bba44516d3a9cbd55a7bee32cb47"},
+    {file = "pyppmd-1.3.3-cp311-cp311-win32.whl", hash = "sha256:d0d7ef2e7c3dcc4f8a000d71ed137eeb883500991233725e55f0382430499c1d"},
+    {file = "pyppmd-1.3.3-cp311-cp311-win_amd64.whl", hash = "sha256:89a13327b75705a8dfbeef80dc320034d8c860224bb28af7ca787f19e1fd93b1"},
+    {file = "pyppmd-1.3.3-cp311-cp311-win_arm64.whl", hash = "sha256:e90e605a6fcc9c02fe8d4278526bcb776cc892c872d0b6e1153cb212dc200960"},
+    {file = "pyppmd-1.3.3-cp312-cp312-macosx_10_13_universal2.whl", hash = "sha256:6b2a3795d5d0a58b07892a50c72a6d41fc40f61778b46090ad259236fdf6122c"},
+    {file = "pyppmd-1.3.3-cp312-cp312-macosx_10_13_x86_64.whl", hash = "sha256:aa1c9faa15149b170235d7a9bbc8997f30a3b54e2bd3303ab9a3cb62baacf87d"},
+    {file = "pyppmd-1.3.3-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:c518bf73ce268a02dc0977ca9f9ef31c074a8e4922f41ff431782ad5376d2688"},
+    {file = "pyppmd-1.3.3-cp312-cp312-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:860493fdc2ad7c19ef909ebc2673641a4c9b67105f38e6db48babb3dbee6ab89"},
+    {file = "pyppmd-1.3.3-cp312-cp312-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:1a1aeacae8796229b53dea13c429c5a51d749f9161613d1592fff93b6b305afb"},
+    {file = "pyppmd-1.3.3-cp312-cp312-musllinux_1_2_aarch64.whl", hash = "sha256:97707a07b4f705ef063744b33eaa5541cf315133d7d60ab23e50b683a82a04ea"},
+    {file = "pyppmd-1.3.3-cp312-cp312-musllinux_1_2_x86_64.whl", hash = "sha256:4d15a57f1ef0e58e4a1237c058f14939b5d03aa535ab7b3922292b1d54dbb0cc"},
+    {file = "pyppmd-1.3.3-cp312-cp312-win32.whl", hash = "sha256:4fa18f68c17b8ce6c2f672dd2febeb97a02402d2dd8043e7a32602637528afcb"},
+    {file = "pyppmd-1.3.3-cp312-cp312-win_amd64.whl", hash = "sha256:dbbf98b2ffa2c72d5175ddd059b3a666c8238c6457e8d5c6fc845829478885a9"},
+    {file = "pyppmd-1.3.3-cp312-cp312-win_arm64.whl", hash = "sha256:1d13c1d301f9507f58eb59bb7d3b37059e53203a9bb151c0da246dbb752c30d2"},
+    {file = "pyppmd-1.3.3-cp313-cp313-macosx_10_13_universal2.whl", hash = "sha256:6db2a1eee4cecc52493a18e02ea9aa0abd89301932a1d10a9cb6168d2f6ccb9d"},
+    {file = "pyppmd-1.3.3-cp313-cp313-macosx_10_13_x86_64.whl", hash = "sha256:e51b4ce84301e7711d1830e0ecfd3ead6b74fd778af39dd24826065d81dd52ed"},
+    {file = "pyppmd-1.3.3-cp313-cp313-macosx_11_0_arm64.whl", hash = "sha256:8d2c7e3b2626bc1a78ea485c7aed7cfe6bf51c1b9991472b9d25c3ae57a0fb70"},
+    {file = "pyppmd-1.3.3-cp313-cp313-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:4e681472b48e5c9761860768ff357f2e8f7d6d9ebd91252b1f597c76f735d0ac"},
+    {file = "pyppmd-1.3.3-cp313-cp313-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:03b399cda832daa06bc81408fb502f55b18fdade5fd89eeca10f8961fd3ea2ee"},
+    {file = "pyppmd-1.3.3-cp313-cp313-musllinux_1_2_aarch64.whl", hash = "sha256:ddb2428408942b9519f6a48b8018c4e3957ebd93428a67c2e1aff69ba0bc116a"},
+    {file = "pyppmd-1.3.3-cp313-cp313-musllinux_1_2_x86_64.whl", hash = "sha256:273aaa56369fbd4d6b0db523886f91b64dda5d2c4a9fc2f6c6709cbeec77422a"},
+    {file = "pyppmd-1.3.3-cp313-cp313-win32.whl", hash = "sha256:c97e1698d530fa89dcc97fc721efb2b9437f7bb0099293c7bea306bed2aeeb49"},
+    {file = "pyppmd-1.3.3-cp313-cp313-win_amd64.whl", hash = "sha256:828e7abc21924450c8d4eac24a0df51199c6583174dd0e1ac7e8875761bf1ddd"},
+    {file = "pyppmd-1.3.3-cp313-cp313-win_arm64.whl", hash = "sha256:fb9068d49d7f3d487983282a49c2be07dc721b62df7735eb39f7059392846689"},
+    {file = "pyppmd-1.3.3-cp314-cp314-macosx_10_15_universal2.whl", hash = "sha256:7887bc16e061e6dc544cb3ed6ee33ae6ada45ea76033a06c11cef7ce30bf7b58"},
+    {file = "pyppmd-1.3.3-cp314-cp314-macosx_10_15_x86_64.whl", hash = "sha256:441eddbba379b34abccd66c34f69e7a0449580c6cd8c7f16c90fae01f891780b"},
+    {file = "pyppmd-1.3.3-cp314-cp314-macosx_11_0_arm64.whl", hash = "sha256:0223de2ba1a9b1d17a0de3f78468612686e9f9ed2010b2b25893baf820fbe45e"},
+    {file = "pyppmd-1.3.3-cp314-cp314-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:df29cfc89816f125ab822a68dc685893e828edd42a52e4c2486112d373ab23fa"},
+    {file = "pyppmd-1.3.3-cp314-cp314-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:9c456dbfa59321e06be0f5724f9de133b35389bdc4b0098a114bf24fd2a9de28"},
+    {file = "pyppmd-1.3.3-cp314-cp314-musllinux_1_2_aarch64.whl", hash = "sha256:b0f8b1d8b416fa8b9280946a8e5398f46c91659275efe7d88c61b9a7ddd79dc7"},
+    {file = "pyppmd-1.3.3-cp314-cp314-musllinux_1_2_x86_64.whl", hash = "sha256:d1f00eedbe0e9b6b7a5d32d0e819fd60d5854c095a7a96c97ec8dde6af1edfb5"},
+    {file = "pyppmd-1.3.3-cp314-cp314-win32.whl", hash = "sha256:a5cf806db9c109edd36334efcc1d98eefdcd6fb1d7e15b408951942bd2beddbe"},
+    {file = "pyppmd-1.3.3-cp314-cp314-win_amd64.whl", hash = "sha256:a3f88782c090662d26fe54380bc1ae80871ca3f895edabbcda84b5f5df2dc8a8"},
+    {file = "pyppmd-1.3.3-cp314-cp314-win_arm64.whl", hash = "sha256:db9fb12c40dce46c1346d40be535b24f560021272e90fe8da1e6023c2bebacf5"},
+    {file = "pyppmd-1.3.3-cp314-cp314t-macosx_10_15_universal2.whl", hash = "sha256:3c9951a327875ff02552e4c029eb017b48e00906dcdd06e62f4c1cd50c81515f"},
+    {file = "pyppmd-1.3.3-cp314-cp314t-macosx_10_15_x86_64.whl", hash = "sha256:a9a673817ad4e071d8fad0a84267cacae3c9ff17625257d2d24b6ff28783a9f4"},
+    {file = "pyppmd-1.3.3-cp314-cp314t-macosx_11_0_arm64.whl", hash = "sha256:d12499d7b1e79a223b4b8af559f500ee1decd8572acd691498a9c010122bbf86"},
+    {file = "pyppmd-1.3.3-cp314-cp314t-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:864b20eb39d26a3ebde30baae1bdaba945ac5525b0f8b197be77f6451215f2f0"},
+    {file = "pyppmd-1.3.3-cp314-cp314t-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:67c6fd8087cd330dca1c510ae47ad216e02843a2a509d5158506b2716b00e525"},
+    {file = "pyppmd-1.3.3-cp314-cp314t-musllinux_1_2_aarch64.whl", hash = "sha256:23ec693dbe7086d2fe2ad82d9d095ac6eba8f90105e99307fa8230e8fbdf62c2"},
+    {file = "pyppmd-1.3.3-cp314-cp314t-musllinux_1_2_x86_64.whl", hash = "sha256:e24c84eaa470f8b91abe8fed5d64280258cf0e9338da88a71224f8ca6eab89ad"},
+    {file = "pyppmd-1.3.3-cp314-cp314t-win32.whl", hash = "sha256:2c129968cee9c6ac713be16d91004b6f74454d531bac8196a771dc00680be4ec"},
+    {file = "pyppmd-1.3.3-cp314-cp314t-win_amd64.whl", hash = "sha256:560e2dbafca3c195f581c7cdc851733e2d9e8f353c5064cf8285cf1b801c977d"},
+    {file = "pyppmd-1.3.3-cp314-cp314t-win_arm64.whl", hash = "sha256:4c7d51063b1e2fec31915452b46eb1cdc1e8d0cb97282b2d31a02d46fb08b4fd"},
+    {file = "pyppmd-1.3.3-cp315-cp315-macosx_10_15_universal2.whl", hash = "sha256:9464991a0b88271b2160627be3fdb190a9069dae982a8084de166359ed7c9c99"},
+    {file = "pyppmd-1.3.3-cp315-cp315-macosx_10_15_x86_64.whl", hash = "sha256:8981d8474ae8a1eb3515d6fba30156c63cbbe6315f3c50308203a8f0e442fdb4"},
+    {file = "pyppmd-1.3.3-cp315-cp315-macosx_11_0_arm64.whl", hash = "sha256:0070624dbbaf452f7d9254ec54b6ab6e003aec8e5f7d23b6e836b81be063770c"},
+    {file = "pyppmd-1.3.3-cp315-cp315-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:f47626403ce218c29dfc4257bef67f988834551c5445336a63373cce6a0f9039"},
+    {file = "pyppmd-1.3.3-cp315-cp315-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:763712abb2e11830f312cc321a2f3d2a6591e2effaa60b7af731dbda4c966045"},
+    {file = "pyppmd-1.3.3-cp315-cp315-musllinux_1_2_aarch64.whl", hash = "sha256:7bc7c7639bd2829ee11f5a8cd39e0161db2191d6ef1f584c36d5c07088460758"},
+    {file = "pyppmd-1.3.3-cp315-cp315-musllinux_1_2_x86_64.whl", hash = "sha256:77e03ebe560bcab4967808451efa282083078955986d1b3f35e0c6d2b796eaae"},
+    {file = "pyppmd-1.3.3-cp315-cp315-win32.whl", hash = "sha256:985137e6d03fd27f54a054259df8a41a148cb41ae55173227f78a1bdf1a65027"},
+    {file = "pyppmd-1.3.3-cp315-cp315-win_amd64.whl", hash = "sha256:fe2d8b8c94e0414a45500f43b2c31f15e9f6d96a2899343a4191c1465f9dd235"},
+    {file = "pyppmd-1.3.3-cp315-cp315-win_arm64.whl", hash = "sha256:096b454e4c056f1667b1d8b7ab37795568b0cef53e06a91a6db174794eb07178"},
+    {file = "pyppmd-1.3.3-cp315-cp315t-macosx_10_15_universal2.whl", hash = "sha256:4d7c900903a15b055882ca5db1f147608fe33b203e9b4e7fae419c1cd28e4b83"},
+    {file = "pyppmd-1.3.3-cp315-cp315t-macosx_10_15_x86_64.whl", hash = "sha256:115cb58d4d9e634aa8df0fa9c8d0042f557dc76530bddd40fee9cf1230ef9314"},
+    {file = "pyppmd-1.3.3-cp315-cp315t-macosx_11_0_arm64.whl", hash = "sha256:acd28d091d43f79a514d7208d7c00dbfbdaf6473b7ba197b3f2f9f2da31b44b6"},
+    {file = "pyppmd-1.3.3-cp315-cp315t-manylinux2014_aarch64.manylinux_2_17_aarch64.manylinux_2_28_aarch64.whl", hash = "sha256:7f78317f60e253f8550ad8e955d2b0bd33fe00eaaefdb0f29cf211e6b76d58cc"},
+    {file = "pyppmd-1.3.3-cp315-cp315t-manylinux2014_x86_64.manylinux_2_17_x86_64.manylinux_2_28_x86_64.whl", hash = "sha256:dd8f68f58ac012f73c76bdbb7a5920419f353b6b06b2e4f9737429e8c5e0344d"},
+    {file = "pyppmd-1.3.3-cp315-cp315t-musllinux_1_2_aarch64.whl", hash = "sha256:caf4c1642782e963dd039e58ac4c9823a55478520998c6d8c5c8ecc647ec0f80"},
+    {file = "pyppmd-1.3.3-cp315-cp315t-musllinux_1_2_x86_64.whl", hash = "sha256:cc4ebea0b9cda92e60e5058a666a88d42b5e371381883c06d62f7317e096de09"},
+    {file = "pyppmd-1.3.3-cp315-cp315t-win32.whl", hash = "sha256:9bda3fba5d9f7dd6e065ab41e7416bf1bd3de372cb62e17980e08684eefa0b1e"},
+    {file = "pyppmd-1.3.3-cp315-cp315t-win_amd64.whl", hash = "sha256:f475fd9d17bc8cefb6b80f5e83196a7e7744c75186df0bb2ffc21b67ac1b63f1"},
+    {file = "pyppmd-1.3.3-cp315-cp315t-win_arm64.whl", hash = "sha256:1cf9ebf50da708b8b24b02fac5b884895e09b170e05aed82291e1a773f6c3676"},
+    {file = "pyppmd-1.3.3.tar.gz", hash = "sha256:c988577567e013445d32e1beeb4b9713bace51a418a7596d353ed139c906b18c"},
 ]
 
 [package.extras]
-check = ["check-manifest", "flake8", "flake8-black", "flake8-isort", "mypy (>=1.10.0)", "pygments", "readme-renderer"]
+check = ["check-manifest", "mypy (>=1.10.0)", "pygments", "readme-renderer", "ruff"]
 docs = ["sphinx", "sphinx_rtd_theme"]
 fuzzer = ["atheris", "hypothesis"]
-test = ["coverage[toml] (>=5.2)", "hypothesis", "pytest (>=6.0)", "pytest-benchmark", "pytest-cov", "pytest-timeout"]
+test = ["coverage[toml] (>=5.2)", "hypothesis", "pytest (<9.3.0)", "pytest-benchmark", "pytest-cov", "pytest-timeout"]
 
 [[package]]
 name = "pytest"
